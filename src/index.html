@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <?!= include_('css'); ?>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="top">
+    <div class="brand"><b>PDF工房</b><span class="muted">ファイルはこの端末の中で処理し、どこにも送りません</span></div>
+    <div class="top-actions">
+      <button type="button" id="btnOpen" class="icon-btn" title="PDFや画像を開く・追加する（複数可）" aria-label="開く・追加">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg><span class="t">開く・追加</span>
+      </button>
+      <button type="button" id="btnUndo" class="icon-btn" title="元に戻す（Ctrl+Z）" aria-label="戻す" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg><span class="t">戻す</span>
+      </button>
+      <button type="button" id="btnRedo" class="icon-btn" title="やり直す（Ctrl+Shift+Z）" aria-label="やり直す" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg><span class="t">やり直す</span>
+      </button>
+      <button type="button" id="btnExport" class="btn-primary icon-btn" title="書き出す（Ctrl+S）" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 20h16"/></svg><span class="t">書き出す</span>
+      </button>
+    </div>
+    <input type="file" id="fileInput" multiple accept="application/pdf,image/*" hidden>
+    <input type="file" id="imageInput" accept="image/*" hidden>
+  </header>
+
+  <div class="body">
+    <aside class="side" id="sidePanel" aria-label="ファイルとページ">
+      <div class="sheet-head"><b>ページ</b><button type="button" class="sheet-close" data-close="1">閉じる</button></div>
+      <div class="files" id="fileList"></div>
+      <div class="page-ops">
+        <div class="sel"><span id="selInfo">ページはまだありません</span><button type="button" id="btnMulti" class="sm-only" aria-pressed="false">複数選ぶ</button><button type="button" id="btnSelAll">全部選ぶ</button></div>
+        <div class="ops-row">
+          <button type="button" id="opRotL" title="左に回す（選んだページ）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>左へ</button>
+          <button type="button" id="opRotR" title="右に回す（選んだページ）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>右へ</button>
+          <button type="button" id="opDup" title="複製（選んだページ）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V5a1 1 0 0 1 1-1h11"/></svg>複製</button>
+          <button type="button" id="opBlank" title="今のページの後ろに白紙を入れる"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M12 11v6M9 14h6"/></svg>白紙</button>
+          <button type="button" id="opFindBlank" title="白紙のページを探して選ぶ（消す前に確かめられます）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h5"/><circle cx="16.5" cy="15.5" r="3.5"/><path d="m19 18 2.5 2.5"/></svg>白紙探し</button>
+          <button type="button" id="opDel" title="削除（選んだページ）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span id="opDelT">削除</span></button>
+          <button type="button" id="opUp" title="選んだページを1つ前へ移す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6 9 12l6 6"/></svg>前へ</button>
+          <button type="button" id="opDown" title="選んだページを1つ後ろへ移す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>後ろへ</button>
+        </div>
+      </div>
+      <div class="thumbs" id="thumbs" aria-label="ページの一覧（ドラッグで並べ替え）"></div>
+    </aside>
+
+    <div class="mbar" id="mbar">
+      <button type="button" id="mPages" class="mbtn sm-only" aria-label="ページの一覧"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="7" height="9" rx="1"/><rect x="13" y="3" width="7" height="9" rx="1"/><rect x="4" y="14" width="7" height="7" rx="1"/><rect x="13" y="14" width="7" height="7" rx="1"/></svg>ページ</button>
+      <nav class="tools" id="tools" aria-label="道具"></nav>
+      <button type="button" id="mProps" class="mbtn sm-only" aria-label="色や大きさの設定"><span class="mdot" id="mDot"></span>設定</button>
+    </div>
+
+    <main class="stage" id="stage">
+      <div class="stage-bar">
+        <button type="button" id="btnPrev" title="前のページ（←）">◀</button>
+        <span class="pg" id="pgInfo">-</span>
+        <button type="button" id="btnNext" title="次のページ（→）">▶</button>
+        <button type="button" id="btnFind" title="文字を探す（Ctrl+F）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><span class="t">探す</span></button>
+        <span class="spacer"></span>
+        <button type="button" id="btnZoomOut" title="縮小">－</button>
+        <span class="zoom" id="zoomInfo">100%</span>
+        <button type="button" id="btnZoomIn" title="拡大">＋</button>
+        <button type="button" id="btnFitW" title="幅に合わせる"><span class="t">幅に合わせる</span><span class="sm-only">幅</span></button>
+        <button type="button" id="btnFitP" class="pc-only">全体</button>
+        <button type="button" id="btnProps" class="pc-only" title="右の設定を隠して、ページを広く見る" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg><span class="t" id="btnPropsT">設定を隠す</span></button>
+      </div>
+      <div class="find-bar" id="findBar" hidden>
+        <select id="findPreset" title="探すもの"><option value="">言葉</option><option value="tel">電話番号</option><option value="mail">メールアドレス</option><option value="zip">郵便番号</option></select>
+        <input type="search" id="findInput" placeholder="探す言葉（空白は気にしません）" maxlength="100" aria-label="探す言葉">
+        <button type="button" class="btn-primary" id="findGo">探す</button>
+        <button type="button" id="findPrev" title="前（Shift+Enter）">◀</button><button type="button" id="findNext" title="次（Enter）">▶</button>
+        <span class="find-info muted" id="findInfo" role="status" aria-live="polite"></span>
+        <span class="spacer"></span>
+        <button type="button" id="findMark">すべてにマーカー</button>
+        <button type="button" id="findMask" class="danger">すべて黒塗り</button>
+        <button type="button" id="findClose" title="閉じる（Esc）" aria-label="閉じる">×</button>
+      </div>
+      <div class="viewport" id="viewport">
+        <div class="sheet" id="sheet" data-tool="select" hidden>
+          <canvas id="pageCanvas" aria-hidden="true"></canvas>
+          <canvas id="annCanvas" tabindex="0" aria-label="ページ（注記を書き込む場所）"></canvas>
+        </div>
+      </div>
+      <div class="empty" id="empty">
+        <div class="drop">
+          <h2>何をしますか</h2>
+          <div class="intents" id="intents">
+            <button type="button" data-intent="fill"><b>書き込む</b><span>申請書などに記入・✓・押印</span></button>
+            <button type="button" data-intent="merge"><b>まとめる</b><span>いくつかのPDFや画像を1つに</span></button>
+            <button type="button" data-intent="split"><b>分ける</b><span>1ページずつのPDFにする</span></button>
+            <button type="button" data-intent="pages"><b>向き・順番を直す</b><span>回す・並べ替え・削除</span></button>
+            <button type="button" data-intent="mask"><b>黒塗りして渡す</b><span>名前や電話番号を隠す</span></button>
+            <button type="button" data-intent="light"><b>軽くする</b><span>スキャンしたPDFを小さく</span></button>
+          </div>
+          <p class="or">ほかの作業は、ファイルを開いてから選べます。<span class="pc-only"><br>ここにファイルを落とす、Ctrl+V でスクリーンショットを貼ることもできます。</span></p>
+          <button type="button" class="btn-primary btn-lg" id="btnOpen2">ファイルを選ぶ</button>
+          <div class="safe">ファイルはこの端末の中で処理し、どこにも送りません。</div>
+        </div>
+      </div>
+    </main>
+
+    <aside class="props" id="propsPanel" aria-label="設定">
+      <div class="sheet-head"><b>設定</b><button type="button" class="sheet-close" data-close="1">閉じる</button></div>
+      <div id="props"></div>
+    </aside>
+  </div>
+</div>
+
+<!-- 書き出し -->
+<div class="modal" id="exportModal" hidden>
+  <div class="dlg dlg-wide" role="dialog" aria-modal="true" aria-labelledby="exTitle">
+    <h2 id="exTitle">書き出す</h2>
+    <p class="muted" id="exSummary"></p>
+    <div class="row"><div class="lbl">ファイル名</div><input type="text" id="exName" maxlength="120"></div>
+    <div class="ex-cols"><div class="ex-col">
+    <div class="row"><div class="lbl">書き出すページ</div>
+      <div class="seg"><input type="radio" name="exRange" id="exRangeAll" value="all" checked><label for="exRangeAll">すべて</label><input type="radio" name="exRange" id="exRangeSel" value="sel"><label for="exRangeSel" id="exRangeSelLbl">選んだページ</label></div>
+    </div>
+    <div class="row"><div class="lbl">分け方</div>
+      <div class="seg"><input type="radio" name="exSplit" id="exSplitOne" value="one" checked><label for="exSplitOne">1つにまとめる</label><input type="radio" name="exSplit" id="exSplitEach" value="each"><label for="exSplitEach">1ページずつ</label><input type="radio" name="exSplit" id="exSplitN" value="n"><label for="exSplitN">ページ数で</label><input type="radio" name="exSplit" id="exSplitRange" value="range"><label for="exSplitRange">範囲で</label></div>
+      <div class="inline row" id="exSplitNRow" hidden><input type="number" id="exN" min="1" max="999" value="2"> ページごとに分ける</div>
+      <div class="row" id="exSplitRangeRow" hidden><input type="text" id="exRanges" placeholder="例：1-3, 4-10, 11" maxlength="400"><div class="note">区切りごとに1つのファイルにします。</div></div>
+    </div>
+    <div class="row"><div class="lbl">形式</div>
+      <div class="seg"><input type="radio" name="exFmt" id="exFmtPdf" value="pdf" checked><label for="exFmtPdf">PDF</label><input type="radio" name="exFmt" id="exFmtPng" value="png"><label for="exFmtPng">PNG画像</label><input type="radio" name="exFmt" id="exFmtJpg" value="jpeg"><label for="exFmtJpg">JPEG画像</label><input type="radio" name="exFmt" id="exFmtTxt" value="txt"><label for="exFmtTxt">文字だけ</label></div>
+    </div>
+    </div><div class="ex-col">
+    <div class="row" id="exNupRow"><div class="lbl">1枚に並べる（印刷用）</div>
+      <div class="seg"><input type="radio" name="exNup" id="exNup1" value="1" checked><label for="exNup1">並べない</label><input type="radio" name="exNup" id="exNup2" value="2"><label for="exNup2">2ページずつ</label><input type="radio" name="exNup" id="exNup4" value="4"><label for="exNup4">4ページずつ</label></div>
+    </div>
+    <div class="row" id="exBmRow" hidden><label class="check"><input type="checkbox" id="exBookmarks" checked> <span>元のファイルごとにしおりを付ける<br><span class="note">まとめたPDFを開いたとき、しおりの一覧から各ファイルの始まりに飛べます。</span></span></label></div>
+    <div class="row"><div class="lbl">ページ番号</div>
+      <div class="inline"><select id="exPageNo" style="width:auto"><option value="">入れない</option><option value="bc">下の中央（1 / 10）</option><option value="br">右下（1）</option><option value="tr">右上（1）</option></select>
+        <span>はじめの番号</span><input type="number" id="exPageStart" min="0" max="9999" value="1"></div>
+    </div>
+    <div class="row"><div class="lbl">透かし（空ならなし）</div><input type="text" id="exWater" maxlength="30" placeholder="例：回覧用　複製禁止"></div>
+    <div class="row" id="exRasterRow"><label class="check"><input type="checkbox" id="exRaster"> <span>すべてのページを画像にする<br><span class="note">見た目はすべて画像になります。字は見えない層に入れるので、検索・コピーはできます（黒塗りした字は入りません）。</span></span></label>
+      <div class="inline" style="margin-top:8px"><span>画像にするページの画質</span><select id="exQuality" style="width:auto"><option value="normal">ふつう（200dpi）</option><option value="light">軽め（150dpi）</option><option value="lighter">とても軽く（100dpi）</option></select></div>
+      <div class="note">スキャンした大きなPDFは、画像にして画質を下げると軽くなります。文字のPDFは、画像にすると重くなることがあります。</div></div>
+    </div></div>
+    <div class="warn" id="exWarn" hidden></div>
+    <div class="btns"><button type="button" id="exCancel">やめる</button><button type="button" class="btn-primary" id="exGo">書き出す</button></div>
+  </div>
+</div>
+
+<!-- パスワード -->
+<div class="modal" id="pwModal" hidden>
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="pwTitle">
+    <h2 id="pwTitle">パスワードが必要です</h2>
+    <p class="muted" id="pwMsg"></p>
+    <div class="row"><input type="password" id="pwInput" autocomplete="off" maxlength="200"></div>
+    <div class="btns"><button type="button" id="pwCancel">開かない</button><button type="button" class="btn-primary" id="pwOk">開く</button></div>
+  </div>
+</div>
+
+<!-- 署名を作る -->
+<div class="modal" id="signModal" hidden>
+  <div class="dlg sign-dlg" role="dialog" aria-modal="true" aria-labelledby="signTitle">
+    <h2 id="signTitle">署名を作成</h2>
+    <p class="muted">枠の中に名前を書きます。マウス・タッチパッド・指・ペンで書けます。</p>
+    <div class="sign-pad"><canvas id="signCanvas" aria-label="署名を書く枠"></canvas><div class="sign-line" aria-hidden="true"></div><div class="sign-hint" id="signHint">ここに書く</div></div>
+    <div class="sign-opts">
+      <div class="seg" role="radiogroup" aria-label="色">
+        <input type="radio" name="signColor" id="sc0" value="#1f2933" checked><label for="sc0">黒</label>
+        <input type="radio" name="signColor" id="sc1" value="#1d3b8f"><label for="sc1">紺</label>
+        <input type="radio" name="signColor" id="sc2" value="#1565c0"><label for="sc2">青</label>
+      </div>
+      <div class="seg" role="radiogroup" aria-label="太さ">
+        <input type="radio" name="signWidth" id="sw0" value="2"><label for="sw0">細</label>
+        <input type="radio" name="signWidth" id="sw1" value="3.2" checked><label for="sw1">中</label>
+        <input type="radio" name="signWidth" id="sw2" value="5"><label for="sw2">太</label>
+      </div>
+      <button type="button" id="signUndo">1つ戻す</button>
+      <button type="button" id="signClear">書き直す</button>
+      <button type="button" id="signFromImg">画像から作る</button>
+      <input type="file" id="signImgInput" accept="image/png,image/jpeg,image/webp" hidden>
+    </div>
+    <p class="safe">署名はこのブラウザの中だけに保存し、どこにも送りません。共用のパソコンでは、使い終わったら一覧の「×」で消してください。</p>
+    <div class="btns"><button type="button" id="signCancel">やめる</button><button type="button" class="btn-primary" id="signSave" disabled>保存して使う</button></div>
+  </div>
+</div>
+
+<!-- 処理中 -->
+<div class="modal" id="busyModal" hidden>
+  <div class="dlg" role="status" aria-live="polite">
+    <h2 id="busyTitle">処理しています</h2>
+    <p class="muted" id="busyMsg"></p>
+    <div class="progress"><div id="busyBar"></div></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js" integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" integrity="sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
+<?!= include_('js'); ?>
+</body>
+</html>

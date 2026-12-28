@@ -1,0 +1,3169 @@
+<script>
+/* PDF工房：画面の動き（すべてブラウザの中で処理する） */
+(function () {
+  'use strict';
+
+  var PREVIEW = !!window.PDF_PREVIEW;
+  var WORKER_URL = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+  var WORKER_SRI = 'sha384-SnzOobpRMLXZ52iJvZm/C0fYw0OQemTXzTjIsdsfMcrCtCEe9qgzxTd3RSklO5x2';
+  var FONT = '"Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif';
+  var A4 = [595.28, 841.89];
+  var COLORS = ['#e53935', '#1e88e5', '#fbc02d', '#43a047', '#e8833a', '#2f5d8a', '#1f2933', '#ffffff'];
+  var FILE_COLORS = ['#2f5d8a', '#e8833a', '#43a047', '#8e44ad', '#c0392b', '#16a085', '#7f8c8d', '#d4ac0d'];
+  var STAMPS = ['ここをクリック', '必須入力', '社外秘', '取扱注意', '回覧', '確認済', '要確認', '見本', '複製禁止', '済'];
+  var QUALITY = { normal: { dpi: 200, q: 0.9 }, light: { dpi: 150, q: 0.82 }, lighter: { dpi: 100, q: 0.75 } };
+
+  /* 字体。ui はこれまでの太めの字体。always は、ない端末でも近いものに置き換わるもの */
+  var FONT_DEFS = [
+    { k: 'ui', name: '標準（見やすい太め）', css: FONT, always: true },
+    { k: 'gothic', name: 'ゴシック', css: '"Yu Gothic", YuGothic, "Hiragino Kaku Gothic ProN", "Noto Sans JP", Meiryo, "MS PGothic"', always: true },
+    { k: 'mincho', name: '明朝', css: '"Yu Mincho", YuMincho, "Hiragino Mincho ProN", "MS PMincho", "MS Mincho", "Noto Serif JP"', serif: true, always: true },
+    { k: 'msmincho', name: 'ＭＳ 明朝', css: '"MS Mincho", "ＭＳ 明朝"', serif: true },
+    { k: 'mspmincho', name: 'ＭＳ Ｐ明朝', css: '"MS PMincho", "ＭＳ Ｐ明朝"', serif: true },
+    { k: 'msgothic', name: 'ＭＳ ゴシック', css: '"MS Gothic", "ＭＳ ゴシック"' },
+    { k: 'mspgothic', name: 'ＭＳ Ｐゴシック', css: '"MS PGothic", "ＭＳ Ｐゴシック"' },
+    { k: 'yumincho', name: '游明朝', css: '"Yu Mincho", YuMincho, "游明朝"', serif: true },
+    { k: 'yugothic', name: '游ゴシック', css: '"Yu Gothic", YuGothic, "游ゴシック"' },
+    { k: 'meiryo', name: 'メイリオ', css: 'Meiryo, "メイリオ"' },
+    { k: 'bizudmincho', name: 'BIZ UD明朝', css: '"BIZ UDMincho", "BIZ UDMincho Medium", "BIZ UD明朝"', serif: true },
+    { k: 'bizudgothic', name: 'BIZ UDゴシック', css: '"BIZ UDGothic", "BIZ UDゴシック"' },
+    { k: 'bizudpgothic', name: 'BIZ UDPゴシック', css: '"BIZ UDPGothic", "BIZ UDPゴシック"' },
+    { k: 'kyokasho', name: 'UD デジタル 教科書体', css: '"UD Digi Kyokasho N-R", "UD デジタル 教科書体 N-R", "UD Digi Kyokasho NK-R", "UD デジタル 教科書体 NK-R"', serif: true },
+    { k: 'hgkyokasho', name: 'HG教科書体', css: '"HG教科書体", HGKyokashotai', serif: true },
+    { k: 'hgmaru', name: 'HG丸ゴシックM-PRO', css: '"HG丸ｺﾞｼｯｸM-PRO", HGMaruGothicMPRO' },
+    { k: 'hgmincho', name: 'HG明朝E', css: '"HG明朝E", HGMinchoE', serif: true },
+    { k: 'hgsoei', name: 'HG創英角ｺﾞｼｯｸUB', css: '"HG創英角ｺﾞｼｯｸUB", HGSoeiKakugothicUB' },
+    { k: 'hirakaku', name: 'ヒラギノ角ゴ', css: '"Hiragino Kaku Gothic ProN", "Hiragino Sans"' },
+    { k: 'hiramin', name: 'ヒラギノ明朝', css: '"Hiragino Mincho ProN"', serif: true },
+    { k: 'noto', name: 'Noto Sans JP', css: '"Noto Sans JP"' },
+    { k: 'century', name: 'Century（英数字）', css: 'Century, "Century Schoolbook"', serif: true },
+    { k: 'times', name: 'Times New Roman（英数字）', css: '"Times New Roman", Times', serif: true },
+    { k: 'arial', name: 'Arial（英数字）', css: 'Arial, Helvetica' },
+    { k: 'bizudpmincho', name: 'BIZ UDP明朝', css: '"BIZ UDPMincho", "BIZ UDPMincho Medium", "BIZ UDP明朝"', serif: true },
+    { k: 'kyokashonp', name: 'UD デジタル 教科書体 NP', css: '"UD Digi Kyokasho NP-R", "UD デジタル 教科書体 NP-R"', serif: true },
+    { k: 'yugothicui', name: 'Yu Gothic UI', css: '"Yu Gothic UI"' },
+    { k: 'msuigothic', name: 'MS UI Gothic', css: '"MS UI Gothic"' },
+    { k: 'hgpmincho', name: 'HGP明朝B', css: '"HGP明朝B", HGPMinchoB', serif: true },
+    { k: 'hgpgothic', name: 'HGPゴシックE', css: '"HGPｺﾞｼｯｸE", "HGPゴシックE", HGPGothicE' },
+    { k: 'hgpgothicm', name: 'HGPゴシックM', css: '"HGPｺﾞｼｯｸM", "HGPゴシックM", HGPGothicM' },
+    { k: 'hgseikai', name: 'HG正楷書体-PRO', css: '"HG正楷書体-PRO", HGSeikaishotaiPRO', serif: true },
+    { k: 'hggyosho', name: 'HG行書体', css: '"HG行書体", HGGyoshotai', serif: true },
+    { k: 'hgpop', name: 'HGP創英角ﾎﾟｯﾌﾟ体', css: '"HGP創英角ﾎﾟｯﾌﾟ体", HGPSoeiKakupoptai' },
+    { k: 'hiramaru', name: 'ヒラギノ丸ゴ', css: '"Hiragino Maru Gothic ProN"' },
+    { k: 'osaka', name: 'Osaka', css: 'Osaka' },
+    { k: 'klee', name: 'クレー', css: '"Klee", "Klee One"', serif: true },
+    { k: 'tsukushi', name: '筑紫A丸ゴシック', css: '"Tsukushi A Round Gothic", "TsukuARdGothic-Regular"' },
+    { k: 'notoserif', name: 'Noto Serif JP', css: '"Noto Serif JP", "Noto Serif CJK JP", "Source Han Serif JP"', serif: true },
+    { k: 'notocjk', name: 'Noto Sans CJK JP', css: '"Noto Sans CJK JP", "Source Han Sans JP"' },
+    { k: 'ipagothic', name: 'IPAゴシック', css: 'IPAGothic, "IPAゴシック", IPAPGothic' },
+    { k: 'ipamincho', name: 'IPA明朝', css: 'IPAMincho, "IPA明朝", IPAPMincho', serif: true },
+    { k: 'calibri', name: 'Calibri（英数字）', css: 'Calibri' },
+    { k: 'segoe', name: 'Segoe UI（英数字）', css: '"Segoe UI"' },
+    { k: 'verdana', name: 'Verdana（英数字）', css: 'Verdana' },
+    { k: 'georgia', name: 'Georgia（英数字）', css: 'Georgia', serif: true },
+    { k: 'courier', name: 'Courier New（英数字）', css: '"Courier New", Courier' }
+  ];
+  // 開いたPDFに入っている字体（pdf.js が読み込んだもの）。キーは「pdf:」で始まる
+  var PDF_FONTS = {};
+
+  var $ = function (id) { return document.getElementById(id); };
+  var app = $('app');
+
+  /* ---------- 状態 ---------- */
+  var S = {
+    sources: {},      // id -> {id,name,kind,bytes,mime,doc,color,encrypted,img}
+    pages: [],        // {uid,src,idx,w,h,rot,ann:[]}
+    sel: {},          // uid -> true（選んだページ）
+    cur: null,        // 開いているページの uid
+    tool: 'select',
+    selAnn: null,     // 選んでいる注記の id
+    zoom: 1, fit: 'page',
+    undo: [], redo: [], dirty: false
+  };
+  var uidN = 1, srcN = 1;
+  function nid(p) { return p + (uidN++).toString(36) + Math.random().toString(36).slice(2, 6); }
+
+  /* 道具ごとの初期値（右の設定で変えられる） */
+  var STYLE = {
+    pin: { color: '#e53935', size: 16 },
+    callout: { color: '#e53935', size: 14, width: 2, font: 'ui', bold: true },
+    arrow: { color: '#e53935', width: 4 },
+    marker: { color: '#fbc02d' },
+    text: { color: '#e53935', size: 16, look: 'outline', font: 'auto', bold: true },
+    retext: { font: 'auto' },
+    box: { color: '#e53935', width: 3, dash: false },
+    stamp: { color: '#e53935', size: 16, text: 'ここをクリック', shape: 'rect', font: 'ui', bold: true, top: '', date: '' },
+    mark: { color: '#1f2933', shape: 'check', size: 14, width: 2 },
+    spot: { dark: 0.55 },
+    mask: { kind: 'black' },
+    pen: { color: '#e53935', width: 3 },
+    image: {}
+  };
+
+  var TOOLS = [
+    { id: 'select', key: 'v', name: '選ぶ', svg: '<path d="M5 3l14 8-6 2-2 6z"/>' },
+    { sep: true },
+    { id: 'text', key: 't', name: '文字', svg: '<path d="M5 6V4h14v2M12 4v16M9 20h6"/>' },
+    { id: 'retext', key: 'r', name: '書き換え', svg: '<path d="M4 7h9M4 12h6M4 17h5"/><path d="m14 19 1-4 5-5 3 3-5 5z"/>' },
+    { id: 'mark', key: 'c', name: 'チェック', svg: '<path d="m4 12 5 5L20 6"/>' },
+    { id: 'sign', key: 'w', name: '署名', svg: '<path d="M3 17c3-6 5-11 6-11s-1 9 1 9 3-5 4-5 0 4 2 4 3-2 5-2"/><path d="M3 21h18"/>' },
+    { id: 'stamp', key: 's', name: 'スタンプ', svg: '<rect x="3" y="7" width="18" height="10" rx="3"/><path d="M7 12h10"/>' },
+    { id: 'mask', key: 'k', name: '黒塗り', svg: '<rect x="3" y="8" width="18" height="8" rx="1" fill="currentColor" stroke="none"/>' },
+    { sep: true },
+    { id: 'marker', key: 'h', name: 'マーカー', svg: '<rect x="3" y="9" width="18" height="7" rx="1" fill="currentColor" opacity=".35" stroke="none"/><path d="M3 18h18"/>' },
+    { id: 'box', key: 'b', name: '枠', svg: '<rect x="4" y="6" width="16" height="12" rx="1"/>' },
+    { id: 'arrow', key: 'a', name: '矢印', svg: '<path d="M5 19 19 5M10 5h9v9"/>' },
+    { id: 'callout', key: 'l', name: '引き出し', svg: '<circle cx="5" cy="19" r="2"/><path d="M6.5 17.5 12 12"/><rect x="11" y="4" width="10" height="7" rx="1.5"/>' },
+    { id: 'pin', key: '1', name: '番号', svg: '<circle cx="12" cy="12" r="8"/><path d="M11 9l2-1v8"/>' },
+    { id: 'pen', key: 'd', name: 'ペン', svg: '<path d="M4 20c4-1 5-7 9-8s5 3 7 1"/>' },
+    { sep: true },
+    { id: 'image', key: 'i', name: '画像', svg: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 8"/>' },
+    { id: 'spot', key: 'g', name: 'スポット', svg: '<rect x="2" y="3" width="20" height="18" rx="2" fill="currentColor" opacity=".25" stroke="none"/><circle cx="12" cy="12" r="5"/>' }
+  ];
+
+  /* ---------- 小さな道具 ---------- */
+  function toast(msg, isError) {
+    var t = $('toast');
+    t.textContent = msg;
+    t.className = 'toast show' + (isError ? ' is-error' : '');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { t.className = 'toast' + (isError ? ' is-error' : ''); }, isError ? 5000 : 3200);
+  }
+  function el(tag, attrs, html) {
+    var e = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      if (k === 'class') e.className = attrs[k]; else if (k === 'text') e.textContent = attrs[k]; else e.setAttribute(k, attrs[k]);
+    });
+    if (html) e.innerHTML = html;
+    return e;
+  }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  // 「戻す」の記録用の写し。字（画像のデータなど）は写さずに同じものを指すので、大きな画像があってもメモリがふくらまない
+  function copyTree(o) {
+    if (Array.isArray(o)) return o.map(copyTree);
+    if (o && typeof o === 'object') { var r = {}; for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) r[k] = copyTree(o[k]); return r; }
+    return o;
+  }
+  function pageByUid(uid) { for (var i = 0; i < S.pages.length; i++) if (S.pages[i].uid === uid) return S.pages[i]; return null; }
+  function pageIndex(uid) { for (var i = 0; i < S.pages.length; i++) if (S.pages[i].uid === uid) return i; return -1; }
+  function curPage() { return pageByUid(S.cur); }
+  function dispSize(pg) { return (pg.rot % 180) ? [pg.h, pg.w] : [pg.w, pg.h]; }
+  function selUids() { return S.pages.filter(function (p) { return S.sel[p.uid]; }).map(function (p) { return p.uid; }); }
+  function baseName(n) { return String(n || '').replace(/\.[^.]+$/, ''); }
+  function safeName(n) { return String(n || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\s+|\s+$/g, '').slice(0, 120) || 'PDF'; }
+  function nextFrame() { return new Promise(function (r) { requestAnimationFrame(function () { r(); }); }); }
+
+  var busy = {
+    show: function (title, msg) { $('busyTitle').textContent = title; $('busyMsg').textContent = msg || ''; $('busyBar').style.width = '0%'; $('busyModal').hidden = false; },
+    step: function (done, total, msg) { $('busyBar').style.width = Math.round(done / Math.max(1, total) * 100) + '%'; if (msg) $('busyMsg').textContent = msg; },
+    hide: function () { $('busyModal').hidden = true; }
+  };
+
+  /* ---------- PDF.js の準備（worker が使えなければ画面側で動かす） ---------- */
+  // イントラ用の1ファイル版では、worker の中身をページの中に持っている（id="pdfWorkerSrc"）
+  var INLINE_WORKER = document.getElementById('pdfWorkerSrc');
+  var libsReady = (function () {
+    if (!window.pdfjsLib || !window.PDFLib) return Promise.reject(new Error('lib'));
+    return new Promise(function (resolve) {
+      var done = false;
+      function useMainThread() {
+        if (done) return; done = true;
+        var s = document.createElement('script');
+        if (INLINE_WORKER) {
+          s.textContent = INLINE_WORKER.textContent;
+          document.head.appendChild(s);
+          resolve(window.pdfjsWorker ? 'main' : 'none');
+          return;
+        }
+        s.src = WORKER_URL; s.integrity = WORKER_SRI; s.crossOrigin = 'anonymous';
+        s.onload = function () { resolve('main'); };
+        s.onerror = function () { resolve('none'); };
+        document.head.appendChild(s);
+      }
+      try {
+        var code = INLINE_WORKER
+          ? INLINE_WORKER.textContent + '\n;postMessage({__pdfProbe:1});'
+          : 'try{importScripts(' + JSON.stringify(WORKER_URL) + ');postMessage({__pdfProbe:1});}catch(e){postMessage({__pdfProbe:0});}';
+        var w = new Worker(URL.createObjectURL(new Blob([code], { type: 'application/javascript' })));
+        var timer = setTimeout(function () { try { w.terminate(); } catch (e) {} useMainThread(); }, 10000);
+        w.addEventListener('message', function onMsg(ev) {
+          if (!ev.data || ev.data.__pdfProbe === undefined) return;
+          w.removeEventListener('message', onMsg);
+          clearTimeout(timer);
+          if (ev.data.__pdfProbe === 1 && !done) { done = true; pdfjsLib.GlobalWorkerOptions.workerPort = w; resolve('worker'); }
+          else { try { w.terminate(); } catch (e) {} useMainThread(); }
+        });
+        w.onerror = function (e) { if (e && e.preventDefault) e.preventDefault(); clearTimeout(timer); try { w.terminate(); } catch (x) {} useMainThread(); };
+      } catch (e) { useMainThread(); }
+    });
+  })();
+  libsReady.catch(function () { toast('部品を読み込めませんでした。ネットにつながっているか確かめて、開き直してください。', true); });
+  window.__pdfMode = libsReady;
+
+  /* ---------- 元に戻す ---------- */
+  function snapshot() { return { pages: copyTree(S.pages), sel: copyTree(S.sel), cur: S.cur }; }
+  function pushUndo() {
+    S.dirty = true;
+    S.undo.push(snapshot());
+    if (S.undo.length > 80) S.undo.shift();
+    S.redo = [];
+    updateUndoBtns();
+  }
+  function restore(snap) {
+    S.pages = snap.pages; S.sel = snap.sel; S.cur = snap.cur; S.selAnn = null;
+    if (!pageByUid(S.cur)) S.cur = S.pages.length ? S.pages[0].uid : null;
+    thumbCache = {};
+    refreshAll();
+  }
+  function doUndo() { if (!S.undo.length) return; commitEditor(); S.redo.push(snapshot()); restore(S.undo.pop()); updateUndoBtns(); }
+  function doRedo() { if (!S.redo.length) return; commitEditor(); S.undo.push(snapshot()); restore(S.redo.pop()); updateUndoBtns(); }
+  function updateUndoBtns() { $('btnUndo').disabled = !S.undo.length; $('btnRedo').disabled = !S.redo.length; }
+
+  /* ---------- ファイルを開く ---------- */
+  function askPassword(name, retry) {
+    return new Promise(function (resolve) {
+      $('pwMsg').textContent = '「' + name + '」' + (retry ? 'のパスワードが違います。もう一度入れてください。' : 'を開くパスワードを入れてください。');
+      $('pwInput').value = '';
+      // 読み込み中の画面が上にかぶって、欄やOKを押せなくなっていたので、聞いている間は隠す
+      var wasBusy = !$('busyModal').hidden; $('busyModal').hidden = true;
+      $('pwModal').hidden = false;
+      setTimeout(function () { $('pwInput').focus(); }, 30);
+      function end(v) { $('pwModal').hidden = true; if (wasBusy && v !== null) $('busyModal').hidden = false; $('pwOk').onclick = $('pwCancel').onclick = $('pwInput').onkeydown = null; resolve(v); }
+      $('pwOk').onclick = function () { end($('pwInput').value); };
+      $('pwCancel').onclick = function () { end(null); };
+      $('pwInput').onkeydown = function (e) { if (e.key === 'Enter') end($('pwInput').value); if (e.key === 'Escape') end(null); };
+    });
+  }
+
+  function isPdf(f) { return f.type === 'application/pdf' || /\.pdf$/i.test(f.name); }
+  function isImage(f) { return /^image\//.test(f.type) || /\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name); }
+
+  function openFiles(list, insertAfterUid) {
+    var files = Array.prototype.slice.call(list || []).filter(function (f) { return isPdf(f) || isImage(f); });
+    if (!files.length) { toast('PDFか画像のファイルを選んでください', true); return Promise.resolve(); }
+    return libsReady.then(function () {
+      var wasDirty = S.dirty;
+      pushUndo();
+      var added = [];
+      busy.show('読み込んでいます', files[0].name);
+      var chain = Promise.resolve();
+      files.forEach(function (f, i) {
+        chain = chain.then(function () {
+          busy.step(i, files.length, f.name + '（' + (i + 1) + ' / ' + files.length + '）');
+          return (isPdf(f) ? addPdf(f) : addImage(f)).then(function (pgs) { added = added.concat(pgs); })
+            .catch(function (err) {
+              if (err && err.cancelled) toast('「' + f.name + '」は開きませんでした');
+              else { console.error(err); toast('「' + f.name + '」を開けませんでした。壊れているか、対応していない形式です。', true); }
+            });
+        });
+      });
+      return chain.then(function () {
+        busy.hide();
+        S.dirty = wasDirty;
+        if (!added.length) { S.undo.pop(); updateUndoBtns(); pendingIntent = null; return; }
+        var at = insertAfterUid ? pageIndex(insertAfterUid) + 1 : S.pages.length;
+        Array.prototype.splice.apply(S.pages, [at, 0].concat(added));
+        S.sel = {};
+        added.forEach(function (p) { S.sel[p.uid] = true; });
+        S.cur = added[0].uid; S.selAnn = null;
+        refreshAll();
+        if (isSmall() && !openFiles.hinted) { openFiles.hinted = true; toast(added.length + 'ページを入れました。2本指で、ページを動かしたり広げたりできます'); }
+        else toast(added.length + 'ページを入れました');
+        applyIntent();
+      });
+    }, function () { toast('部品を読み込めていないため、開けません。ページを開き直してください。', true); });
+  }
+
+  function readBytes(f) { return f.arrayBuffer ? f.arrayBuffer() : new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = rej; r.readAsArrayBuffer(f); }); }
+
+  function addPdf(f) {
+    return readBytes(f).then(function (buf) {
+      var bytes = new Uint8Array(buf);
+      var src = { id: 's' + (srcN++), name: f.name, kind: 'pdf', bytes: bytes, color: FILE_COLORS[(srcN - 2) % FILE_COLORS.length], encrypted: false };
+      var task = pdfjsLib.getDocument({ data: bytes.slice(0), isEvalSupported: false });
+      var tries = 0;
+      task.onPassword = function (update, reason) {
+        src.encrypted = true;
+        askPassword(f.name, tries++ > 0).then(function (pw) {
+          if (pw === null) { task.destroy(); return; }
+          src.password = pw;
+          update(pw);
+        });
+      };
+      return task.promise.then(function (doc) {
+        src.doc = doc;
+        return doc.getMetadata().catch(function () { return null; }).then(function () {
+          var n = doc.numPages, out = [], i = 0;
+          function next() {
+            if (i >= n) return Promise.resolve(out);
+            var k = i++;
+            return doc.getPage(k + 1).then(function (pg) {
+              var v = pg.view;
+              out.push({ uid: nid('p'), src: src.id, idx: k, w: v[2] - v[0], h: v[3] - v[1], rot: ((pg.rotate % 360) + 360) % 360, ann: [] });
+              if (k % 20 === 0) busy.step(k, n, f.name + '：' + (k + 1) + ' / ' + n + 'ページ');
+              return next();
+            });
+          }
+          return next();
+        });
+      }).then(function (out) { S.sources[src.id] = src; return out; }, function (err) {
+        if (err && (err.name === 'PasswordException' || /destroy|Worker was destroyed|Loading aborted/i.test(String(err.message)))) { var e = new Error('cancel'); e.cancelled = true; throw e; }
+        throw err;
+      });
+    });
+  }
+
+  function loadImg(url) { return new Promise(function (res, rej) { var im = new Image(); im.onload = function () { res(im); }; im.onerror = rej; im.src = url; }); }
+
+  function addImage(f) {
+    return readBytes(f).then(function (buf) {
+      var mime = /png/i.test(f.type) || /\.png$/i.test(f.name) ? 'image/png' : (/jpe?g/i.test(f.type) || /\.jpe?g$/i.test(f.name) ? 'image/jpeg' : 'other');
+      var url = URL.createObjectURL(new Blob([buf], { type: f.type || 'image/png' }));
+      return loadImg(url).then(function (img) {
+        var bytes = new Uint8Array(buf);
+        if (mime === 'other') { // PNGに変える
+          var c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+          c.getContext('2d').drawImage(img, 0, 0);
+          return new Promise(function (res) { c.toBlob(res, 'image/png'); }).then(function (b) { return b.arrayBuffer(); }).then(function (pb) {
+            return finish(new Uint8Array(pb), 'image/png', img);
+          });
+        }
+        return finish(bytes, mime, img);
+      });
+      function finish(bytes, m, img) {
+        var src = { id: 's' + (srcN++), name: f.name || '貼り付けた画像', kind: 'image', bytes: bytes, mime: m, img: img, color: FILE_COLORS[(srcN - 2) % FILE_COLORS.length] };
+        S.sources[src.id] = src;
+        var iw = img.naturalWidth, ih = img.naturalHeight;
+        // 画像の向きに合わせてA4に収める
+        var box = iw > ih ? [A4[1], A4[0]] : A4;
+        var s = Math.min(box[0] / iw, box[1] / ih);
+        if (iw * 0.75 < box[0] && ih * 0.75 < box[1]) s = Math.min(s, 0.75); // 小さなスクショは等倍（96dpi）
+        return [{ uid: nid('p'), src: src.id, idx: 0, w: Math.max(36, iw * s), h: Math.max(36, ih * s), rot: 0, ann: [] }];
+      }
+    });
+  }
+
+  /* ---------- ページを描く ---------- */
+  // 回転の差 d（時計回り）で、古い表示の座標を新しい表示の座標に移す行列（古い表示の大きさ W,H）
+  function rotMatrix(d, W, H) {
+    d = ((d % 360) + 360) % 360;
+    var m = d === 90 ? [0, 1, -1, 0, H, 0] : d === 180 ? [-1, 0, 0, -1, W, H] : d === 270 ? [0, -1, 1, 0, 0, W] : [1, 0, 0, 1, 0, 0];
+    m.deg = d;
+    return m;
+  }
+  function applyM(m, x, y) { return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; }
+
+  // ページの下地をキャンバスに描く（scale は 1ptあたりの画素）
+  function renderBase(pg, canvas, scale, keep) {
+    var d = dispSize(pg);
+    canvas.width = Math.max(1, Math.round(d[0] * scale));
+    canvas.height = Math.max(1, Math.round(d[1] * scale));
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    var src = S.sources[pg.src];
+    if (!src) return Promise.resolve();
+    if (src.kind === 'image') {
+      var m = rotMatrix(pg.rot, pg.w, pg.h);
+      ctx.setTransform(m[0] * scale, m[1] * scale, m[2] * scale, m[3] * scale, m[4] * scale, m[5] * scale);
+      ctx.drawImage(src.img, 0, 0, pg.w, pg.h);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      return Promise.resolve();
+    }
+    return src.doc.getPage(pg.idx + 1).then(function (p) {
+      var vp = p.getViewport({ scale: scale, rotation: pg.rot });
+      var t = p.render({ canvasContext: ctx, viewport: vp, intent: 'display' });
+      if (keep) keep.task = t;
+      return t.promise;
+    });
+  }
+
+  var measureCtx = document.createElement('canvas').getContext('2d');
+  function textLines(s) { return String(s || '').split('\n'); }
+  function textBox(text, size, a) {
+    measureCtx.font = fontStr(a, size);
+    var lines = textLines(text), w = 0, bw = a && a.t === 'text' && a.bw > 0 ? a.bw : 0;
+    if (bw) lines = wrapLines(lines, bw);
+    lines.forEach(function (l) { w = Math.max(w, measureCtx.measureText(l || ' ').width); });
+    return { w: bw ? Math.max(bw, w) : w, h: lines.length * size * 1.3, lines: lines };
+  }
+  // 決めた幅で折り返す（英単語はなるべく切らない。日本語は1字ずつ）
+  function wrapLines(lines, bw) {
+    var out = [];
+    lines.forEach(function (l) {
+      if (!l || measureCtx.measureText(l).width <= bw) { out.push(l); return; }
+      var cur = '', parts = l.match(/[A-Za-z0-9.,:;!?'"()\-]+\s*|./g) || [l];
+      parts.forEach(function (pt) {
+        if (measureCtx.measureText(cur + pt).width <= bw || !cur) {
+          if (!cur && measureCtx.measureText(pt).width > bw) { // 1語が幅より長いときは字で切る
+            Array.prototype.forEach.call(pt, function (ch) { if (cur && measureCtx.measureText(cur + ch).width > bw) { out.push(cur); cur = ''; } cur += ch; });
+          } else cur += pt;
+        } else { out.push(cur.replace(/\s+$/, '')); cur = pt.replace(/^\s+/, ''); }
+      });
+      out.push(cur);
+    });
+    return out;
+  }
+
+  /* ---------- 字体 ---------- */
+  function fontDef(k) { if (k && PDF_FONTS[k]) return PDF_FONTS[k]; for (var i = 0; i < FONT_DEFS.length; i++) if (FONT_DEFS[i].k === k) return FONT_DEFS[i]; return FONT_DEFS[0]; }
+  function fontFamily(a) { var d = fontDef(a && a.font); return d.css + (d.serif ? ', serif' : ', sans-serif'); }
+  function fontStr(a, size) { return (a && a.bold === false ? '400 ' : '700 ') + size + 'px ' + fontFamily(a); }
+  function isPdfFont(k) { return typeof k === 'string' && k.indexOf('pdf:') === 0; }
+  // PDFの中の字体を使えるようにする。元の字体の中にない字は、近い端末の字体（fallback）で書く
+  function registerPdfFont(fo, fallbackKey, serif) {
+    if (!fo || !fo.loadedName || fo.missingFile || fo.isType3Font || fo.vertical) return null;
+    var k = 'pdf:' + fo.loadedName;
+    if (!PDF_FONTS[k]) {
+      var fb = fontDef(fallbackKey);
+      PDF_FONTS[k] = { k: k, pdf: true, raw: decodeFontName(fo.name || ''), name: '元の字体：' + (decodeFontName(fo.name || '') || fo.loadedName), css: '"' + fo.loadedName + '", ' + fb.css, serif: !!(serif || fb.serif), fallback: fallbackKey, always: true };
+    }
+    return k;
+  }
+  // 元の字体の中にない字を調べる（2つの違う代わりの字体で幅が変われば、元の字体にない字）
+  // PDFの中の字体に入っていない字を探す。入っていない字は、後ろに書いた別の字体で描かれる
+  //（日本語は字の幅がみな同じなので、幅ではなく形で比べる）
+  var missCanvas = null, missCache = {};
+  function glyphPix(font, ch) {
+    if (!missCanvas) { missCanvas = document.createElement('canvas'); missCanvas.width = missCanvas.height = 48; }
+    var c = missCanvas.getContext('2d', { willReadFrequently: true });
+    c.clearRect(0, 0, 48, 48); c.fillStyle = '#000'; c.font = font; c.textBaseline = 'alphabetic'; c.fillText(ch, 4, 38);
+    var d = c.getImageData(0, 0, 48, 48).data, out = [], i;
+    for (i = 3; i < d.length; i += 16) out.push(d[i] > 100 ? 1 : 0);
+    return out.join('');
+  }
+  function missingChars(k, text) {
+    var d = PDF_FONTS[k]; if (!d) return '';
+    var fam = d.css.split(',')[0], miss = '', seen = {};
+    Array.prototype.forEach.call(String(text || ''), function (ch) {
+      if (seen[ch] || /\s/.test(ch)) return; seen[ch] = 1;
+      var ck = k + '|' + ch;
+      if (missCache[ck] === undefined) {
+        // 入っていない字なら、「その字体, 明朝」は「明朝」だけで描いたのと同じ形になる（ゴシックでも同じ）
+        var fs = glyphPix('40px ' + fam + ', serif', ch), s0 = glyphPix('40px serif', ch);
+        var fg = glyphPix('40px ' + fam + ', sans-serif', ch), g0 = glyphPix('40px sans-serif', ch);
+        missCache[ck] = (fs === s0 && fg === g0) || (fs !== fg); // 後ろの字体で形が変わるなら、入っていない
+      }
+      if (missCache[ck]) miss += ch;
+    });
+    return miss;
+  }
+  // このページに使われている字体の一覧
+  function pageFonts(pg) {
+    var rec = pg && textStore[textKey(pg)], out = [];
+    if (!rec || !rec.data || !rec.data.page) return out;
+    Object.keys(rec.data.styles || {}).forEach(function (fn) {
+      var fo = null, st = rec.data.styles[fn] || {};
+      try { if (rec.data.page.commonObjs.has(fn)) fo = rec.data.page.commonObjs.get(fn); } catch (e) {}
+      if (!fo) return;
+      var m = matchFont(fo.name || '', st, fo);
+      var k = registerPdfFont(fo, m.key, st.fontFamily === 'serif');
+      if (k && out.indexOf(k) < 0) out.push(k);
+    });
+    return out;
+  }
+
+  // この端末に入っている字体を調べる（幅を測って、代わりの字体と比べる）
+  var fontAvail = {};
+  function checkFonts() {
+    var c = measureCtx, probe = 'あ永漢字ｱｲウABCxyz0123', bases = ['monospace', 'serif', 'sans-serif'];
+    var bw = bases.map(function (b) { c.font = '40px ' + b; return c.measureText(probe).width; });
+    FONT_DEFS.forEach(function (d) {
+      if (d.always) { fontAvail[d.k] = true; return; }
+      fontAvail[d.k] = d.css.split(',').some(function (f) {
+        f = f.trim();
+        return bases.some(function (b, i) { c.font = '40px ' + f + ', ' + b; return Math.abs(c.measureText(probe).width - bw[i]) > 0.3; });
+      });
+    });
+  }
+  checkFonts();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { checkFonts(); renderProps(); });
+
+  // PDFの字体名を読みやすくする（「ABCDEF+」を外し、日本語の名前を読めるようにする）
+  function decodeFontName(n) {
+    n = String(n || '').replace(/^[A-Z]{6}\+/, '');
+    if (/[\x80-\xff]/.test(n) && !/[^\x00-\xff]/.test(n) && window.TextDecoder) {
+      var b = new Uint8Array(n.length);
+      for (var i = 0; i < n.length; i++) b[i] = n.charCodeAt(i) & 255;
+      try { return new TextDecoder('shift_jis', { fatal: true }).decode(b); } catch (e) {}
+      try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) {}
+    }
+    return n;
+  }
+  // 元の字体名から、この端末で使える字体を選ぶ
+  function matchFont(rawName, style, fo) {
+    var name = decodeFontName(rawName);
+    var n = (name.normalize ? name.normalize('NFKC') : name).toLowerCase().replace(/[\s_\-,]/g, '');
+    var serifHint = (style && style.fontFamily === 'serif') || !!(fo && fo.isSerifFont);
+    var rules = [
+      [/kyokasho|教科書/, n.indexOf('hg') >= 0 ? 'hgkyokasho' : 'kyokasho'],
+      [/maru|丸ゴ|丸ｺﾞ/, 'hgmaru'],
+      [/soei|創英/, 'hgsoei'],
+      [/bizud.*(mincho|明朝)/, 'bizudmincho'],
+      [/bizudp/, 'bizudpgothic'],
+      [/bizud/, 'bizudgothic'],
+      [/msp(mincho|明朝)/, 'mspmincho'],
+      [/ms(mincho|明朝)/, 'msmincho'],
+      [/msui|msp(gothic|ゴシック)/, 'mspgothic'],
+      [/ms(gothic|ゴシック)/, 'msgothic'],
+      [/yu(mincho|min)|游明朝/, 'yumincho'],
+      [/yu(gothic|goth)|游ゴシック/, 'yugothic'],
+      [/meiryo|メイリオ/, 'meiryo'],
+      [/hiraginomin|ヒラギノ明朝|hiramin/, 'hiramin'],
+      [/hiragino|ヒラギノ|hirakaku/, 'hirakaku'],
+      [/hg.*(mincho|明朝)/, 'hgmincho'],
+      [/century/, 'century'],
+      [/times/, 'times'],
+      [/arial|helvetica/, 'arial'],
+      [/notosans(jp|cjk)|sourcehansans|源ノ角/, 'noto'],
+      [/mincho|明朝|serif|ryumin|kozmin|song|batang|ming/, 'mincho'],
+      [/gothic|ゴシック|sans|kozgo|gothicbbb|midashigo/, 'gothic']
+    ];
+    var key = null, i;
+    for (i = 0; i < rules.length && !key; i++) if (rules[i][0].test(n)) key = rules[i][1];
+    var guessed = !key;
+    if (!key) key = serifHint ? 'mincho' : 'gothic';
+    var wanted = key;
+    if (!fontAvail[key]) key = fontDef(key).serif ? (fontAvail.msmincho && /ms/.test(wanted) ? 'msmincho' : 'mincho') : 'gothic';
+    var bold = !!(fo && (fo.bold || fo.black)) || /bold|black|heavy|w[6-9]|demi|semibold|extrab|ultrab|太/.test(n);
+    return { key: key, wanted: wanted, swapped: key !== wanted, guessed: guessed, bold: bold, raw: name };
+  }
+
+  // 注記の外枠（pt）。当たり判定に使う
+  // 字の注記がページと一緒に回っているとき（a.rot）は、置いた点のまわりに回した外枠
+  function annBounds(a) {
+    var b = annBounds0(a);
+    if (!a.rot || !/^(text|retext|callout|stamp)$/.test(a.t)) return b;
+    var t = a.rot * Math.PI / 180, co = Math.cos(t), si = Math.sin(t), ox = a.x, oy = a.y, xs = [], ys = [];
+    var tb = a.t === 'retext' ? annBounds0({ t: 'text', text: a.text, size: a.size, font: a.font, bold: a.bold, x: a.x, y: a.y }) : b;
+    [[tb.x, tb.y], [tb.x + tb.w, tb.y], [tb.x, tb.y + tb.h], [tb.x + tb.w, tb.y + tb.h]].forEach(function (q) {
+      var dx = q[0] - ox, dy = q[1] - oy; xs.push(ox + dx * co - dy * si); ys.push(oy + dx * si + dy * co);
+    });
+    if (a.t === 'retext') { xs.push(a.cx, a.cx + a.cw); ys.push(a.cy, a.cy + a.ch); }
+    var x0 = Math.min.apply(null, xs), y0 = Math.min.apply(null, ys);
+    return { x: x0, y: y0, w: Math.max.apply(null, xs) - x0, h: Math.max.apply(null, ys) - y0 };
+  }
+  function annBounds0(a) {
+    var tb, pad;
+    switch (a.t) {
+      case 'pin': return { x: a.x - a.size, y: a.y - a.size, w: a.size * 2, h: a.size * 2 };
+      case 'arrow': return { x: Math.min(a.x1, a.x2) - 6, y: Math.min(a.y1, a.y2) - 6, w: Math.abs(a.x2 - a.x1) + 12, h: Math.abs(a.y2 - a.y1) + 12 };
+      case 'callout': tb = textBox(a.text, a.size, a); pad = a.size * 0.45;
+        return { x: a.x, y: a.y, w: tb.w + pad * 2, h: tb.h + pad * 2 };
+      case 'text': tb = textBox(a.text, a.size, a); return { x: a.x - 3, y: a.y - 3, w: tb.w + 6, h: tb.h + 6 };
+      case 'retext': tb = textBox(a.text, a.size, a);
+        return { x: Math.min(a.cx, a.x), y: Math.min(a.cy, a.y), w: Math.max(a.cx + a.cw, a.x + tb.w) - Math.min(a.cx, a.x), h: Math.max(a.cy + a.ch, a.y + tb.h) - Math.min(a.cy, a.y) };
+      case 'stamp':
+        if (a.shape === 'seal' || a.shape === 'dateseal') { var r = sealRadius(a); return { x: a.x - r, y: a.y - r, w: r * 2, h: r * 2 }; }
+        tb = textBox(a.text, a.size, a); pad = a.size * 0.6;
+        return { x: a.x - tb.w / 2 - pad, y: a.y - tb.h / 2 - pad * 0.6, w: tb.w + pad * 2, h: tb.h + pad * 1.2 };
+      case 'pen': var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        a.pts.forEach(function (p) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); });
+        return { x: x0 - 4, y: y0 - 4, w: x1 - x0 + 8, h: y1 - y0 + 8 };
+      default: return { x: a.x, y: a.y, w: a.w, h: a.h };
+    }
+  }
+  function isRectAnn(a) { return /^(marker|box|spot|mask|image|mark)$/.test(a.t); }
+  // 黒塗りと書き換えのあるページは、書き出すとき画像にする（元の字をファイルに残さないため）
+  function hasBurn(pg) { return pg.ann.some(function (a) { return a.t === 'mask' || a.t === 'retext'; }); }
+
+  var imgCache = {};
+  function annImage(a) {
+    var im = imgCache[a.id];
+    if (!im) { im = new Image(); im.onload = function () { scheduleDraw(); thumbDirty(S.cur); }; im.src = a.data; imgCache[a.id] = im; }
+    return im;
+  }
+
+  function roundRect(ctx, x, y, w, h, r, keepPath) {
+    if (!keepPath) ctx.beginPath();
+    if (w < 0) { x += w; w = -w; }
+    if (h < 0) { y += h; h = -h; }
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  function drawArrowHead(ctx, x1, y1, x2, y2, w) {
+    var ang = Math.atan2(y2 - y1, x2 - x1), L = Math.max(10, w * 3.6);
+    ctx.beginPath(); ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - L * Math.cos(ang - 0.42), y2 - L * Math.sin(ang - 0.42));
+    ctx.lineTo(x2 - L * Math.cos(ang + 0.42), y2 - L * Math.sin(ang + 0.42));
+    ctx.closePath(); ctx.fill();
+  }
+  function textColorOn(bg) { return /^#(fff|ffffff|fbc02d)$/i.test(bg) ? '#1f2933' : '#fff'; }
+
+  // 注記を描く。ctx は「1pt = scale 画素」の向き。base は下地（モザイク用、同じ大きさのキャンバス）
+  function drawAnns(ctx, pg, scale, base) {
+    var d = dispSize(pg);
+    ctx.save();
+    baseTf(ctx, scale);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    var masks = pg.ann.filter(function (a) { return a.t === 'mask'; });
+    var spots = pg.ann.filter(function (a) { return a.t === 'spot'; });
+    masks.forEach(function (a) { drawMask(ctx, a, scale, base); });
+    if (spots.length) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 0, d[0], d[1]);
+      spots.forEach(function (a) { roundRect(ctx, a.x, a.y, a.w, a.h, Math.min(8, Math.abs(a.w) / 4, Math.abs(a.h) / 4), true); });
+      ctx.fillStyle = 'rgba(0,0,0,' + spots[spots.length - 1].dark + ')';
+      ctx.fill('evenodd');
+      ctx.restore();
+    }
+    pg.ann.forEach(function (a) { if (a.t !== 'mask' && a.t !== 'spot') drawOne(ctx, a); });
+    ctx.restore();
+  }
+
+  function drawMask(ctx, a, scale, base) {
+    if (a.kind === 'black' || a.kind === 'white' || !base) {
+      ctx.fillStyle = a.kind === 'white' ? '#fff' : '#000';
+      ctx.fillRect(a.x, a.y, a.w, a.h);
+      return;
+    }
+    var sx = Math.max(0, Math.round(a.x * scale)), sy = Math.max(0, Math.round(a.y * scale));
+    var sw = Math.min(base.width - sx, Math.round(a.w * scale)), sh = Math.min(base.height - sy, Math.round(a.h * scale));
+    if (sw < 2 || sh < 2) return;
+    var block = Math.max(3, Math.round((a.kind === 'mosaic' ? 7 : 4) * scale));
+    var tw = Math.max(1, Math.round(sw / block)), th = Math.max(1, Math.round(sh / block));
+    var tmp = document.createElement('canvas'); tmp.width = tw; tmp.height = th;
+    var tc = tmp.getContext('2d');
+    tc.drawImage(base, sx, sy, sw, sh, 0, 0, tw, th);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.imageSmoothingEnabled = a.kind !== 'mosaic';
+    if (a.kind === 'blur') { ctx.fillStyle = '#fff'; ctx.fillRect(sx, sy, sw, sh); }
+    ctx.drawImage(tmp, 0, 0, tw, th, sx, sy, sw, sh);
+    if (a.kind === 'blur') { ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(sx, sy, sw, sh); }
+    ctx.restore();
+  }
+
+  function drawOne(ctx, a) {
+    if (a.rot && /^(text|retext|callout|stamp)$/.test(a.t)) {
+      // ページと一緒に回した字の注記：置いた点を中心に回して描く（書き換えの覆いは、回した位置にそのまま描く）
+      var t = a.rot * Math.PI / 180, b = {}, k;
+      for (k in a) b[k] = a[k];
+      delete b.rot;
+      if (a.t === 'retext') { ctx.save(); ctx.fillStyle = a.bg || '#ffffff'; ctx.fillRect(a.cx, a.cy, a.cw, a.ch); ctx.restore(); b.cw = 0; b.ch = 0; }
+      if (a.t === 'callout') { var dx = a.ax - a.x, dy = a.ay - a.y; b.ax = a.x + dx * Math.cos(-t) - dy * Math.sin(-t); b.ay = a.y + dx * Math.sin(-t) + dy * Math.cos(-t); }
+      ctx.save(); ctx.translate(a.x, a.y); ctx.rotate(t); ctx.translate(-a.x, -a.y);
+      drawOne(ctx, b); ctx.restore(); return;
+    }
+    var tb, pad, i;
+    switch (a.t) {
+      case 'marker':
+        ctx.save(); ctx.globalAlpha = 0.38; ctx.globalCompositeOperation = 'multiply';
+        ctx.fillStyle = a.color; ctx.fillRect(a.x, a.y, a.w, a.h); ctx.restore(); break;
+      case 'box':
+        ctx.save(); ctx.strokeStyle = a.color; ctx.lineWidth = a.width;
+        if (a.dash) ctx.setLineDash([a.width * 3, a.width * 2]);
+        roundRect(ctx, a.x, a.y, a.w, a.h, 3); ctx.stroke(); ctx.restore(); break;
+      case 'arrow':
+        ctx.save(); ctx.strokeStyle = ctx.fillStyle = a.color; ctx.lineWidth = a.width;
+        var ang = Math.atan2(a.y2 - a.y1, a.x2 - a.x1), back = Math.max(10, a.width * 3.6) * 0.7;
+        ctx.beginPath(); ctx.moveTo(a.x1, a.y1); ctx.lineTo(a.x2 - back * Math.cos(ang), a.y2 - back * Math.sin(ang)); ctx.stroke();
+        drawArrowHead(ctx, a.x1, a.y1, a.x2, a.y2, a.width); ctx.restore(); break;
+      case 'pen':
+        ctx.save(); ctx.strokeStyle = a.color; ctx.lineWidth = a.width; ctx.beginPath();
+        for (i = 0; i < a.pts.length; i++) { if (i === 0) ctx.moveTo(a.pts[i][0], a.pts[i][1]); else ctx.lineTo(a.pts[i][0], a.pts[i][1]); }
+        if (a.pts.length === 1) ctx.lineTo(a.pts[0][0] + 0.1, a.pts[0][1]);
+        ctx.stroke(); ctx.restore(); break;
+      case 'pin':
+        ctx.save(); ctx.fillStyle = a.color; ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1.5, a.size * 0.14);
+        ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = a.size * 0.3;
+        ctx.beginPath(); ctx.arc(a.x, a.y, a.size, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; ctx.stroke();
+        ctx.fillStyle = textColorOn(a.color); ctx.font = '700 ' + (a.size * (String(a.n).length > 1 ? 1.0 : 1.2)) + 'px ' + FONT;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(a.n), a.x, a.y + a.size * 0.06); ctx.restore(); break;
+      case 'callout':
+        tb = textBox(a.text, a.size, a); pad = a.size * 0.45;
+        var bx = a.x, by = a.y, bw = tb.w + pad * 2, bh = tb.h + pad * 2;
+        var cx = Math.max(bx, Math.min(a.ax, bx + bw)), cy = Math.max(by, Math.min(a.ay, by + bh));
+        ctx.save(); ctx.strokeStyle = ctx.fillStyle = a.color; ctx.lineWidth = a.width;
+        ctx.beginPath(); ctx.moveTo(a.ax, a.ay); ctx.lineTo(cx, cy); ctx.stroke();
+        ctx.beginPath(); ctx.arc(a.ax, a.ay, Math.max(3, a.width * 1.6), 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff'; roundRect(ctx, bx, by, bw, bh, 5); ctx.fill(); ctx.lineWidth = Math.max(1.5, a.width); ctx.stroke();
+        ctx.fillStyle = a.color === '#ffffff' ? '#1f2933' : a.color; ctx.font = fontStr(a, a.size); ctx.textBaseline = 'top';
+        tb.lines.forEach(function (l, k) { ctx.fillText(l, bx + pad, by + pad + k * a.size * 1.3 + a.size * 0.12); });
+        ctx.restore(); break;
+      case 'retext':
+        ctx.save(); ctx.fillStyle = a.bg || '#ffffff'; ctx.fillRect(a.cx, a.cy, a.cw, a.ch);
+        ctx.font = fontStr(a, a.size); ctx.textBaseline = 'alphabetic'; ctx.fillStyle = a.color;
+        textLines(a.text).forEach(function (l, k) { ctx.fillText(l, a.x, a.y + a.size + k * a.size * 1.3); });
+        ctx.restore(); break;
+      case 'text':
+        tb = textBox(a.text, a.size, a);
+        ctx.save(); ctx.font = fontStr(a, a.size); ctx.textBaseline = 'alphabetic';
+        if (a.look === 'box') { ctx.fillStyle = 'rgba(255,255,255,.92)'; roundRect(ctx, a.x - 3, a.y - 3, tb.w + 6, tb.h + 6, 3); ctx.fill(); }
+        tb.lines.forEach(function (l, k) {
+          var y = a.y + a.size + k * a.size * 1.3;
+          if (a.look === 'outline') { ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(2, a.size * 0.22); ctx.lineJoin = 'round'; ctx.strokeText(l, a.x, y); }
+          ctx.fillStyle = a.color; ctx.fillText(l, a.x, y);
+        });
+        ctx.restore(); break;
+      case 'stamp':
+        if (a.shape === 'seal' || a.shape === 'dateseal') { drawSeal(ctx, a); break; }
+        var b = annBounds(a); tb = textBox(a.text, a.size, a);
+        ctx.save(); ctx.fillStyle = 'rgba(255,255,255,.88)'; ctx.strokeStyle = a.color; ctx.lineWidth = Math.max(1.5, a.size * 0.13);
+        roundRect(ctx, b.x, b.y, b.w, b.h, a.size * 0.4); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = a.color === '#ffffff' ? '#1f2933' : a.color; ctx.font = fontStr(a, a.size); ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        tb.lines.forEach(function (l, k) { ctx.fillText(l, a.x, a.y - tb.h / 2 + k * a.size * 1.3 + a.size * 0.12); });
+        ctx.restore(); break;
+      case 'mark':
+        // ✓・✕・●・丸で囲む（申請書の記入に使う）
+        ctx.save(); ctx.strokeStyle = ctx.fillStyle = a.color; ctx.lineWidth = a.width || 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        var mx = Math.min(a.x, a.x + a.w), my = Math.min(a.y, a.y + a.h), mw = Math.abs(a.w), mh = Math.abs(a.h);
+        ctx.beginPath();
+        if (a.shape === 'ring') { ctx.ellipse(mx + mw / 2, my + mh / 2, Math.max(1, mw / 2), Math.max(1, mh / 2), 0, 0, Math.PI * 2); ctx.stroke(); }
+        else if (a.shape === 'cross') { ctx.moveTo(mx + mw * 0.15, my + mh * 0.15); ctx.lineTo(mx + mw * 0.85, my + mh * 0.85); ctx.moveTo(mx + mw * 0.85, my + mh * 0.15); ctx.lineTo(mx + mw * 0.15, my + mh * 0.85); ctx.stroke(); }
+        else if (a.shape === 'dot') { ctx.ellipse(mx + mw / 2, my + mh / 2, Math.max(1, mw * 0.32), Math.max(1, mh * 0.32), 0, 0, Math.PI * 2); ctx.fill(); }
+        else { ctx.moveTo(mx + mw * 0.1, my + mh * 0.55); ctx.lineTo(mx + mw * 0.4, my + mh * 0.85); ctx.lineTo(mx + mw * 0.92, my + mh * 0.12); ctx.stroke(); }
+        ctx.restore(); break;
+      case 'image':
+        var im = annImage(a);
+        if (im.complete && im.naturalWidth) ctx.drawImage(im, a.x, a.y, a.w, a.h);
+        break;
+    }
+  }
+
+  // 丸い印と日付印
+  function sealChars(a) { return Array.from(String(a.text || '').replace(/\s+/g, '')).slice(0, 4); }
+  function sealRadius(a) {
+    if (a.shape === 'dateseal') return a.size * 2.2;
+    var n = Math.max(1, sealChars(a).length);
+    return a.size * (n <= 1 ? 0.95 : n === 2 ? 1.25 : n === 3 ? 1.75 : 2.2);
+  }
+  function drawSeal(ctx, a) {
+    var r = sealRadius(a), s = a.size, col = a.color === '#ffffff' ? '#d32f2f' : a.color;
+    ctx.save(); ctx.strokeStyle = ctx.fillStyle = col; ctx.lineWidth = Math.max(1.2, s * 0.1);
+    ctx.beginPath(); ctx.arc(a.x, a.y, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    if (a.shape === 'seal') {
+      var ch = sealChars(a), n = ch.length, step = n ? (r * 1.5) / n : 0, fs = Math.min(s * 1.05, step * 0.98);
+      ctx.font = fontStr(a, fs);
+      ch.forEach(function (c, i) { ctx.fillText(c, a.x, a.y - r * 0.75 + step * (i + 0.5)); });
+    } else {
+      var dy = r * 0.34, half = Math.sqrt(r * r - dy * dy);
+      ctx.lineWidth = Math.max(1, s * 0.07);
+      ctx.beginPath(); ctx.moveTo(a.x - half, a.y - dy); ctx.lineTo(a.x + half, a.y - dy); ctx.moveTo(a.x - half, a.y + dy); ctx.lineTo(a.x + half, a.y + dy); ctx.stroke();
+      function fit(t, base, maxW) { ctx.font = fontStr(a, base); var w = ctx.measureText(t).width; if (w > maxW) { ctx.font = fontStr(a, base * maxW / w); } }
+      var top = String(a.top || ''), date = String(a.date || todayShort()), name = String(a.text || '');
+      fit(top, s * 0.72, r * 1.35); ctx.fillText(top, a.x, a.y - dy - r * 0.3);
+      fit(date, s * 0.8, r * 1.7); ctx.fillText(date, a.x, a.y);
+      fit(name, s * 0.85, r * 1.35); ctx.fillText(name, a.x, a.y + dy + r * 0.3);
+    }
+    ctx.restore();
+  }
+  function todayShort() { var d = new Date(); return '’' + String(d.getFullYear()).slice(2) + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + String(d.getDate()).padStart(2, '0'); }
+  function todayLong() {
+    var d = new Date();
+    try { return new Intl.DateTimeFormat('ja-JP-u-ca-japanese', { era: 'long', year: 'numeric', month: 'long', day: 'numeric' }).format(d).replace(/(\D)1年/, '$1元年'); } catch (e) {}
+    return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日';
+  }
+
+  // ページ番号と透かし（書き出しのときだけ）
+  // 1pt = scale 画素の向きにする。ctx.__ox・__oy があれば、その所（pt）を左上として描く（重ねる絵を小さく切るとき）
+  function baseTf(ctx, scale) { ctx.setTransform(scale, 0, 0, scale, -(ctx.__ox || 0) * scale, -(ctx.__oy || 0) * scale); }
+  function drawDeco(ctx, pg, scale, no, total, opt) {
+    var d = dispSize(pg);
+    ctx.save(); baseTf(ctx, scale);
+    if (opt.water) {
+      var size = Math.min(d[0], d[1]) / Math.max(4, opt.water.length * 0.9);
+      ctx.translate(d[0] / 2, d[1] / 2); ctx.rotate(-Math.atan2(d[1], d[0]));
+      ctx.font = '700 ' + size + 'px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(200,40,40,.16)'; ctx.fillText(opt.water, 0, 0);
+      baseTf(ctx, scale);
+    }
+    if (opt.pageNo) {
+      var fs = Math.max(8, Math.min(11, d[0] / 54)), txt = opt.pageNo === 'bc' ? (no + ' / ' + (total + opt.start - 1)) : String(no);
+      ctx.font = '500 ' + fs + 'px ' + FONT; ctx.fillStyle = '#333'; ctx.textBaseline = 'middle';
+      var m = 24;
+      if (opt.pageNo === 'bc') { ctx.textAlign = 'center'; ctx.fillText(txt, d[0] / 2, d[1] - m); }
+      else if (opt.pageNo === 'br') { ctx.textAlign = 'right'; ctx.fillText(txt, d[0] - m, d[1] - m); }
+      else { ctx.textAlign = 'right'; ctx.fillText(txt, d[0] - m, m); }
+    }
+    ctx.restore();
+  }
+
+  /* ---------- 真ん中の表示 ---------- */
+  var pageCanvas = $('pageCanvas'), annCanvas = $('annCanvas'), sheet = $('sheet'), viewport = $('viewport');
+  var renderKeep = {}, renderToken = 0, drawPending = false, hoverSeg = null;
+
+  function computeZoom(pg) {
+    var d = dispSize(pg);
+    var cs = getComputedStyle(viewport);
+    var vw = viewport.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+    var vh = viewport.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
+    if (S.fit === 'width') return Math.max(0.1, vw / d[0]);
+    if (S.fit === 'page') return Math.max(0.1, Math.min(vw / d[0], vh / d[1]));
+    return S.zoom;
+  }
+
+  function showPage() {
+    var pg = curPage();
+    $('empty').hidden = !!S.pages.length;
+    sheet.hidden = !pg;
+    $('btnExport').disabled = !S.pages.length;
+    if (!pg) { $('pgInfo').textContent = '-'; return; }
+    commitEditor();
+    hoverSeg = null;
+    loadText(pg).then(function () { if (S.cur === pg.uid) scheduleDraw(); });
+    var z = computeZoom(pg); S.zoom = z;
+    $('zoomInfo').textContent = Math.round(z * 100) + '%';
+    var i = pageIndex(pg.uid);
+    $('pgInfo').textContent = (i + 1) + ' / ' + S.pages.length + 'ページ';
+    var d = dispSize(pg), dpr = window.devicePixelRatio || 1;
+    var cw = Math.round(d[0] * z), ch = Math.round(d[1] * z);
+    sheet.style.width = cw + 'px'; sheet.style.height = ch + 'px';
+    [pageCanvas, annCanvas].forEach(function (c) { c.style.width = cw + 'px'; c.style.height = ch + 'px'; });
+    annCanvas.width = Math.round(d[0] * z * dpr); annCanvas.height = Math.round(d[1] * z * dpr);
+    if (renderKeep.task) { try { renderKeep.task.cancel(); } catch (e) {} }
+    var token = ++renderToken;
+    var off = document.createElement('canvas');
+    renderKeep = {};
+    var keep = renderKeep;
+    drawAnnLayer();
+    renderBase(pg, off, z * dpr, keep).then(function () {
+      if (token !== renderToken) return;
+      pageCanvas.width = off.width; pageCanvas.height = off.height;
+      pageCanvas.getContext('2d').drawImage(off, 0, 0);
+      drawAnnLayer();
+    }).catch(function (err) {
+      if (err && err.name === 'RenderingCancelledException') return;
+      console.error(err);
+    });
+    renderProps();
+    markThumbs();
+  }
+
+  function scheduleDraw() { if (drawPending) return; drawPending = true; requestAnimationFrame(function () { drawPending = false; drawAnnLayer(); }); }
+
+  function drawAnnLayer() {
+    var pg = curPage(); if (!pg) return;
+    var dpr = window.devicePixelRatio || 1, sc = S.zoom * dpr;
+    var ctx = annCanvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, annCanvas.width, annCanvas.height);
+    var base = pageCanvas.width === annCanvas.width && pageCanvas.height === annCanvas.height ? pageCanvas : null;
+    var view = pg;
+    if (drag && drag.preview) view = { w: pg.w, h: pg.h, rot: pg.rot, ann: pg.ann.concat([drag.preview]) };
+    if (base) {
+      // モザイクの元にするため、下地をそのまま重ねる（黒塗り等の下は見えなくなる）
+      drawAnns(ctx, view, sc, base);
+    } else drawAnns(ctx, view, sc, null);
+    drawHits(ctx, pg, sc);
+    if (hoverSeg) {
+      ctx.save(); ctx.setTransform(sc, 0, 0, sc, 0, 0);
+      ctx.strokeStyle = '#1e88e5'; ctx.lineWidth = 1.2 / S.zoom; ctx.setLineDash([3 / S.zoom, 2 / S.zoom]);
+      ctx.strokeRect(hoverSeg.x0 - 1, hoverSeg.y0 - 1, hoverSeg.x1 - hoverSeg.x0 + 2, hoverSeg.y1 - hoverSeg.y0 + 2);
+      var lab = fontLabel({ font: segFont(pg, hoverSeg), size: Math.round(hoverSeg.fs * 2) / 2 });
+      ctx.setLineDash([]); ctx.font = '500 ' + (11 / S.zoom) + 'px ' + FONT;
+      var lw = ctx.measureText(lab).width + 10 / S.zoom, lh = 18 / S.zoom, ly = hoverSeg.y0 - lh - 3 / S.zoom;
+      if (ly < 0) ly = hoverSeg.y1 + 3 / S.zoom;
+      ctx.fillStyle = '#1e88e5'; roundRect(ctx, hoverSeg.x0, ly, lw, lh, 3 / S.zoom); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(lab, hoverSeg.x0 + 5 / S.zoom, ly + lh / 2);
+      ctx.restore();
+    }
+    var a = findAnn(S.selAnn);
+    if (a) {
+      var b = annBounds(a);
+      ctx.save(); ctx.setTransform(sc, 0, 0, sc, 0, 0);
+      ctx.strokeStyle = '#e8833a'; ctx.lineWidth = 1.5 / S.zoom; ctx.setLineDash([4 / S.zoom, 3 / S.zoom]);
+      ctx.strokeRect(b.x - 3 / S.zoom, b.y - 3 / S.zoom, b.w + 6 / S.zoom, b.h + 6 / S.zoom);
+      ctx.setLineDash([]);
+      handlesOf(a).forEach(function (h) {
+        ctx.fillStyle = '#fff'; ctx.strokeStyle = '#e8833a'; ctx.lineWidth = 2 / S.zoom;
+        ctx.beginPath(); ctx.arc(h.x, h.y, 6 / S.zoom, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      });
+      ctx.restore();
+    }
+  }
+
+  function findAnn(id) { var pg = curPage(); if (!pg || !id) return null; for (var i = 0; i < pg.ann.length; i++) if (pg.ann[i].id === id) return pg.ann[i]; return null; }
+
+  function handlesOf(a) {
+    if (isRectAnn(a)) return [{ k: 'tl', x: a.x, y: a.y }, { k: 'tr', x: a.x + a.w, y: a.y }, { k: 'bl', x: a.x, y: a.y + a.h }, { k: 'br', x: a.x + a.w, y: a.y + a.h }];
+    if (a.t === 'arrow') return [{ k: 'p1', x: a.x1, y: a.y1 }, { k: 'p2', x: a.x2, y: a.y2 }];
+    if (a.t === 'callout') return [{ k: 'anchor', x: a.ax, y: a.ay }];
+    if (a.t === 'text' && !a.rot) { var tb0 = annBounds(a), my = tb0.y + tb0.h / 2, g = 3 / S.zoom; return [{ k: 'ml', x: tb0.x - g, y: my }, { k: 'mr', x: tb0.x + tb0.w + g, y: my }]; }
+    return [];
+  }
+
+  function normRect(a) { if (a.w < 0) { a.x += a.w; a.w = -a.w; } if (a.h < 0) { a.y += a.h; a.h = -a.h; } }
+
+  /* ---------- 注記を書き込む操作 ---------- */
+  var drag = null;
+  function ptOf(e) { var r = annCanvas.getBoundingClientRect(); return [(e.clientX - r.left) / S.zoom, (e.clientY - r.top) / S.zoom]; }
+  function hitAnn(pg, p) {
+    var tol = 6 / S.zoom;
+    for (var i = pg.ann.length - 1; i >= 0; i--) {
+      var a = pg.ann[i], b = annBounds(a);
+      if (a.t === 'arrow') { if (distSeg(p, [a.x1, a.y1], [a.x2, a.y2]) <= Math.max(tol, a.width)) return a; continue; }
+      if (a.t === 'callout' && Math.hypot(p[0] - a.ax, p[1] - a.ay) < tol + 4) return a;
+      if (p[0] >= b.x - tol && p[0] <= b.x + b.w + tol && p[1] >= b.y - tol && p[1] <= b.y + b.h + tol) return a;
+    }
+    return null;
+  }
+  function distSeg(p, a, b) {
+    var dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, t = L ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+  }
+  function hitHandle(a, p) {
+    var tol = 9 / S.zoom, hs = handlesOf(a);
+    for (var i = 0; i < hs.length; i++) if (Math.hypot(p[0] - hs[i].x, p[1] - hs[i].y) <= tol) return hs[i].k;
+    return null;
+  }
+  /* ---------- 元のPDFの文字（字体合わせ・書き換え・検索に使う） ---------- */
+  var textStore = {};
+  function textKey(pg) { return pg.src + ':' + pg.idx; }
+  function loadText(pg) {
+    var src = pg && S.sources[pg.src];
+    if (!src || src.kind !== 'pdf' || !src.doc) return Promise.resolve(null);
+    var k = textKey(pg);
+    if (textStore[k]) return textStore[k].p;
+    var rec = { p: null, data: null };
+    textStore[k] = rec;
+    rec.p = src.doc.getPage(pg.idx + 1).then(function (p) {
+      return p.getTextContent().then(function (tc) {
+        rec.data = { page: p, items: tc.items.filter(function (it) { return it.str && /\S/.test(it.str) && it.transform; }), styles: tc.styles || {} };
+        return rec.data;
+      });
+    }).catch(function () { rec.data = { page: null, items: [], styles: {} }; return rec.data; });
+    return rec.p;
+  }
+  // 文字の幅のめやす（半角は全角の半分）
+  function charW(c) { var x = c.charCodeAt(0); return (x < 0x1100 || (x >= 0xff61 && x <= 0xff9f)) ? 0.5 : 1; }
+
+  // ページの向きに合わせた、文字の位置（pt）を作る
+  function textGeo(pg) {
+    var rec = textStore[textKey(pg)];
+    if (!rec || !rec.data) return null;
+    var gk = 'g' + pg.rot;
+    if (rec[gk]) return rec[gk];
+    var d = rec.data, items = [];
+    if (d.page) {
+      var vp = d.page.getViewport({ scale: 1, rotation: pg.rot });
+      d.items.forEach(function (it) {
+        var tr = it.transform, fs = Math.hypot(tr[2], tr[3]) || Math.hypot(tr[0], tr[1]);
+        if (!fs || fs > 400) return;
+        var st = d.styles[it.fontName] || {}, asc = st.ascent, desc = st.descent;
+        if (!(asc > 0.5 && asc < 1.2)) asc = 0.88;
+        if (!(desc < 0 && desc > -0.5)) desc = -0.12;
+        var ul = Math.hypot(tr[0], tr[1]) || 1, ux = tr[0] / ul, uy = tr[1] / ul, vx = tr[2] / fs, vy = tr[3] / fs;
+        var e = tr[4], f = tr[5], S0, E0, corners;
+        if (st.vertical) {
+          var len = it.height || fs * it.str.length;
+          S0 = [e, f]; E0 = [e, f - len];
+          corners = [[e - fs / 2, f], [e + fs / 2, f], [e - fs / 2, f - len], [e + fs / 2, f - len]];
+        } else {
+          var w = it.width || fs * it.str.length * 0.6;
+          S0 = [e, f]; E0 = [e + ux * w, f + uy * w];
+          corners = [[e + vx * desc * fs, f + vy * desc * fs], [E0[0] + vx * desc * fs, E0[1] + vy * desc * fs], [E0[0] + vx * asc * fs, E0[1] + vy * asc * fs], [e + vx * asc * fs, f + vy * asc * fs]];
+        }
+        var pts = corners.map(function (c) { return vp.convertToViewportPoint(c[0], c[1]); });
+        var xs = pts.map(function (q) { return q[0]; }), ys = pts.map(function (q) { return q[1]; });
+        var s0 = vp.convertToViewportPoint(S0[0], S0[1]), e0 = vp.convertToViewportPoint(E0[0], E0[1]);
+        var horiz = Math.abs(e0[1] - s0[1]) <= Math.abs(e0[0] - s0[0]) * 0.25 + 0.01 && !st.vertical;
+        var r = { str: it.str, fs: fs, fontName: it.fontName, horiz: horiz, s0: s0, e0: e0,
+          x0: Math.min.apply(null, xs), y0: Math.min.apply(null, ys), x1: Math.max.apply(null, xs), y1: Math.max.apply(null, ys) };
+        r.base = horiz ? (s0[1] + e0[1]) / 2 : null;
+        // 1文字ずつの位置
+        var chars = Array.from(it.str), tot = 0, acc = 0;
+        chars.forEach(function (c) { tot += charW(c); });
+        r.chars = chars.map(function (c) {
+          var a0 = acc / (tot || 1); acc += charW(c); var a1 = acc / (tot || 1);
+          if (horiz) { var xa = s0[0] + (e0[0] - s0[0]) * a0, xb = s0[0] + (e0[0] - s0[0]) * a1; return { c: c, x0: Math.min(xa, xb), x1: Math.max(xa, xb), y0: r.y0, y1: r.y1 }; }
+          var ya = s0[1] + (e0[1] - s0[1]) * a0, yb = s0[1] + (e0[1] - s0[1]) * a1; return { c: c, x0: r.x0, x1: r.x1, y0: Math.min(ya, yb), y1: Math.max(ya, yb) };
+        });
+        items.push(r);
+      });
+    }
+    // 横書きの行にまとめ、大きく離れた所で区切る
+    var hs = items.filter(function (i) { return i.horiz; }).sort(function (a, b) { return (a.y0 + a.y1) - (b.y0 + b.y1) || a.x0 - b.x0; });
+    var lines = [];
+    hs.forEach(function (it) {
+      var cy = (it.y0 + it.y1) / 2, h = it.y1 - it.y0, L = null;
+      for (var i = lines.length - 1; i >= 0 && i >= lines.length - 6; i--) {
+        var l = lines[i];
+        if (Math.abs(l.cy - cy) < Math.min(l.h, h) * 0.45) { L = l; break; }
+      }
+      if (!L) { L = { cy: cy, h: h, items: [] }; lines.push(L); }
+      L.items.push(it);
+    });
+    var segs = [];
+    lines.forEach(function (L) {
+      L.items.sort(function (a, b) { return a.x0 - b.x0; });
+      var cur = null;
+      L.items.forEach(function (it) {
+        if (cur && it.x0 - cur.x1 > Math.max(cur.fs, it.fs) * 1.6) cur = null;
+        if (!cur) { cur = { items: [], chars: [], x0: it.x0, y0: it.y0, x1: it.x1, y1: it.y1, fs: it.fs, base: it.base, line: L }; segs.push(cur); }
+        else if (it.x0 - cur.x1 > Math.min(cur.fs, it.fs) * 0.3) cur.chars.push({ c: ' ', x0: cur.x1, x1: it.x0, y0: cur.y0, y1: cur.y1, gap: true });
+        cur.items.push(it);
+        cur.chars = cur.chars.concat(it.chars);
+        cur.x0 = Math.min(cur.x0, it.x0); cur.y0 = Math.min(cur.y0, it.y0); cur.x1 = Math.max(cur.x1, it.x1); cur.y1 = Math.max(cur.y1, it.y1);
+      });
+    });
+    segs.forEach(function (sg) {
+      sg.str = sg.chars.map(function (c) { return c.c; }).join('');
+      var best = null, bn = -1;
+      sg.items.forEach(function (it) { if (it.chars.length > bn) { bn = it.chars.length; best = it; } });
+      sg.fs = best.fs; sg.base = best.base; sg.fontName = best.fontName;
+    });
+    // 縦書きの文字は、まとまりごとに1つとして扱う
+    items.filter(function (i) { return !i.horiz; }).forEach(function (it) {
+      segs.push({ items: [it], chars: it.chars, x0: it.x0, y0: it.y0, x1: it.x1, y1: it.y1, fs: it.fs, base: null, fontName: it.fontName, str: it.str, vertical: true });
+    });
+    rec[gk] = { items: items, segs: segs };
+    return rec[gk];
+  }
+
+  // p（pt）の近くの文字のまとまりを探す
+  function findSeg(pg, p, maxDist) {
+    var g = textGeo(pg); if (!g || !g.segs.length) return null;
+    var best = null, bd = 1e9;
+    g.segs.forEach(function (sg) {
+      var dx = p[0] < sg.x0 ? sg.x0 - p[0] : p[0] > sg.x1 ? p[0] - sg.x1 : 0;
+      var dy = p[1] < sg.y0 ? sg.y0 - p[1] : p[1] > sg.y1 ? p[1] - sg.y1 : 0;
+      var dd = dy * 2.5 + dx; // 同じ行の文字を優先する
+      if (dd < bd) { bd = dd; best = sg; }
+    });
+    return bd <= maxDist ? best : null;
+  }
+  function segFont(pg, sg) {
+    var rec = textStore[textKey(pg)], fo = null, st = {};
+    if (rec && rec.data && rec.data.page) {
+      st = rec.data.styles[sg.fontName] || {};
+      try { if (rec.data.page.commonObjs.has(sg.fontName)) fo = rec.data.page.commonObjs.get(sg.fontName); } catch (e) {}
+    }
+    var m = matchFont(fo && fo.name || '', st, fo);
+    m.pdfKey = registerPdfFont(fo, m.key, st.fontFamily === 'serif');
+    return m;
+  }
+
+  // 表示しているページの色を調べる（文字の色と下地の色）
+  function hexOf(r, g, b) { return '#' + [r, g, b].map(function (v) { return Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0'); }).join(''); }
+  function sampleColors(rect) {
+    var z = S.zoom * (window.devicePixelRatio || 1);
+    if (!pageCanvas.width || pageCanvas.width !== annCanvas.width) return null;
+    var x = Math.max(0, Math.floor(rect.x0 * z)), y = Math.max(0, Math.floor(rect.y0 * z));
+    var w = Math.min(pageCanvas.width - x, Math.ceil((rect.x1 - rect.x0) * z)), h = Math.min(pageCanvas.height - y, Math.ceil((rect.y1 - rect.y0) * z));
+    if (w < 2 || h < 2) return null;
+    var data;
+    try { data = pageCanvas.getContext('2d').getImageData(x, y, w, h).data; } catch (e) { return null; }
+    // 下地：ふちの画素でいちばん多い色
+    var counts = {}, i, k, bestK = null, bestN = 0;
+    function addEdge(px, py) { var o = (py * w + px) * 4, key = (data[o] >> 3) + ',' + (data[o + 1] >> 3) + ',' + (data[o + 2] >> 3); counts[key] = (counts[key] || 0) + 1; if (counts[key] > bestN) { bestN = counts[key]; bestK = o; } }
+    for (i = 0; i < w; i++) { addEdge(i, 0); addEdge(i, h - 1); }
+    for (k = 0; k < h; k++) { addEdge(0, k); addEdge(w - 1, k); }
+    var br = data[bestK], bg = data[bestK + 1], bb = data[bestK + 2];
+    // 文字の色：下地からいちばん離れた色の平均
+    var dist = [], maxD = 0;
+    for (i = 0; i < data.length; i += 4) { var dd = Math.abs(data[i] - br) + Math.abs(data[i + 1] - bg) + Math.abs(data[i + 2] - bb); dist.push(dd); if (dd > maxD) maxD = dd; }
+    var ink = null;
+    if (maxD > 60) {
+      var sr = 0, sgc = 0, sb = 0, n = 0;
+      for (i = 0; i < dist.length; i++) if (dist[i] >= maxD * 0.8) { sr += data[i * 4]; sgc += data[i * 4 + 1]; sb += data[i * 4 + 2]; n++; }
+      var r = sr / n, g = sgc / n, b = sb / n;
+      ink = (Math.max(r, g, b) < 90 && Math.max(r, g, b) - Math.min(r, g, b) < 30) ? '#000000' : hexOf(r, g, b);
+    }
+    var bgHex = (br > 238 && bg > 238 && bb > 238) ? '#ffffff' : hexOf(br, bg, bb);
+    return { ink: ink, bg: bgHex };
+  }
+
+  // 近くの文字の字体・大きさ・色を読み取る
+  function matchNear(pg, p, maxDist) {
+    var sg = findSeg(pg, p, maxDist == null ? 140 : maxDist);
+    if (!sg) return null;
+    var f = segFont(pg, sg), cols = sampleColors(sg) || {};
+    var size = Math.round(sg.fs * 2) / 2;
+    var sameLine = !sg.vertical && p[1] >= sg.y0 - sg.fs * 0.4 && p[1] <= sg.y1 + sg.fs * 0.4;
+    return { seg: sg, font: f, size: size, ink: cols.ink || '#000000', bg: cols.bg || '#ffffff', sameLine: sameLine };
+  }
+  function fontLabel(m) {
+    if (!m) return '';
+    var s = (m.font.pdfKey ? fontDef(m.font.pdfKey).name.replace('元の字体：', '') + '（PDFの中の字体をそのまま使う）' : fontDef(m.font.key).name) + '　' + m.size + 'pt' + (m.font.bold ? '　太字' : '');
+    return s;
+  }
+
+  function startRetext(pg, p) {
+    var m = matchNear(pg, p, 3);
+    if (!m || m.seg.vertical) { toast(textGeo(pg) && textGeo(pg).segs.length ? '書き換えたい文字の上をクリックしてください（横書きの文字だけ書き換えられます）' : 'このページには文字の情報がありません（スキャンした紙など）。「文字」の道具で書き足してください。', true); return; }
+    var sg = m.seg, fk = STYLE.retext.font === 'auto' ? (m.font.pdfKey || m.font.key) : STYLE.retext.font, pad = Math.max(0.6, sg.fs * 0.06);
+    var ra = { t: 'retext', cx: sg.x0 - pad, cy: sg.y0 - pad, cw: sg.x1 - sg.x0 + pad * 2, ch: sg.y1 - sg.y0 + pad * 2, bg: m.bg,
+      x: sg.x0, y: sg.base - m.size, text: sg.str, orig: sg.str, color: m.ink, size: m.size, font: fk, bold: isPdfFont(fk) ? false : m.font.bold, srcFont: m.font.raw };
+    pushUndo(); addAnn(pg, ra); afterChange(); openEditor(ra, false);
+  }
+
+  function nextPinNo(pg) { var n = 0; pg.ann.forEach(function (a) { if (a.t === 'pin') n = Math.max(n, a.n); }); return n + 1; }
+
+  function addAnn(pg, a) { a.id = nid('a'); pg.ann.push(a); S.selAnn = a.id; thumbDirty(pg.uid); return a; }
+
+  /* 指の操作：2本指でページを動かす・広げる（どの道具でも）。書いている途中なら取り消す */
+  var touchPts = {}, gesture = null;
+  function touchCount() { return Object.keys(touchPts).length; }
+  function startGesture() {
+    if (drag) {
+      var d = drag; drag = null;
+      if ((d.mode === 'move' || d.mode === 'handle') && d.pushed) { Object.keys(d.orig).forEach(function (k) { d.a[k] = d.orig[k]; }); S.undo.pop(); updateUndoBtns(); }
+      scheduleDraw();
+    }
+    if (editor && editor.isNew && !editor.ta.value) cancelEditor();
+    var ids = Object.keys(touchPts).slice(0, 2), a = touchPts[ids[0]], b = touchPts[ids[1]], sr = sheet.getBoundingClientRect();
+    var cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
+    gesture = { ids: ids, cx: cx, cy: cy, lx: cx, ly: cy, dist: Math.max(10, Math.hypot(a[0] - b[0], a[1] - b[1])), scale: 1, sl: viewport.scrollLeft, st: viewport.scrollTop, ox: cx - sr.left, oy: cy - sr.top };
+    sheet.style.transformOrigin = gesture.ox + 'px ' + gesture.oy + 'px';
+  }
+  function moveGesture() {
+    var g = gesture, a = touchPts[g.ids[0]], b = touchPts[g.ids[1]]; if (!a || !b) return;
+    var cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, sc = Math.hypot(a[0] - b[0], a[1] - b[1]) / g.dist;
+    sc = Math.max(0.15 / S.zoom, Math.min(6 / S.zoom, sc));
+    g.scale = sc; g.lx = cx; g.ly = cy;
+    viewport.scrollLeft = g.sl - (cx - g.cx); viewport.scrollTop = g.st - (cy - g.cy);
+    sheet.style.transform = Math.abs(sc - 1) > 0.02 ? 'scale(' + sc + ')' : '';
+  }
+  function finishGesture() {
+    var g = gesture; gesture = null; sheet.style.transform = '';
+    if (Math.abs(g.scale - 1) <= 0.02) return;
+    var oldZ = S.zoom, px = g.ox / oldZ, py = g.oy / oldZ;
+    S.fit = 'free'; S.zoom = Math.max(0.15, Math.min(6, oldZ * g.scale)); showPage();
+    var sr = sheet.getBoundingClientRect();
+    viewport.scrollLeft += sr.left + px * S.zoom - g.lx; viewport.scrollTop += sr.top + py * S.zoom - g.ly;
+  }
+
+  annCanvas.addEventListener('pointerdown', function (e) {
+    if (e.pointerType === 'touch') {
+      touchPts[e.pointerId] = [e.clientX, e.clientY];
+      if (touchCount() >= 2) { if (!gesture) startGesture(); return; }
+      if (gesture) return;
+    }
+    // スマホで一覧や設定が開いているときは、ページに触れたら閉じて、そのまま書けるようにする
+    if (isSmall() && sheetOpen()) closeSheets();
+    var pg = curPage(); if (!pg || e.button > 0) return;
+    if (editor) {
+      var edA = editor.a; commitEditor();
+      var p0 = ptOf(e), h0 = hitAnn(pg, p0);
+      if (!(S.tool === 'text' && h0 && h0 === edA)) return;
+    }
+    annCanvas.focus({ preventScroll: true });
+    var p = ptOf(e), st, t = S.tool;
+    annCanvas.setPointerCapture(e.pointerId);
+    if (t === 'select') {
+      var sa = findAnn(S.selAnn), hk = sa ? hitHandle(sa, p) : null;
+      if (hk) { drag = { mode: 'handle', a: sa, k: hk, start: p, orig: clone(sa), pushed: false }; return; }
+      var hit = hitAnn(pg, p);
+      S.selAnn = hit ? hit.id : null;
+      if (hit) drag = { mode: 'move', a: hit, start: p, orig: clone(hit), pushed: false };
+      else if (e.pointerType === 'touch') drag = { mode: 'pan', x: e.clientX, y: e.clientY, sl: viewport.scrollLeft, st: viewport.scrollTop };
+      renderProps(); drawAnnLayer(); return;
+    }
+    // 書く道具のままでも、選んでいる注記の角（丸）をつかめば大きさを変え、中をつかめば動かす。
+    // 新しく置いたすぐあとに大きさを直そうとして、もう1つできてしまうのを防ぐ
+    if (t !== 'retext') {
+      var cs = findAnn(S.selAnn), onPg = cs && pg.ann.indexOf(cs) >= 0, ck = onPg ? hitHandle(cs, p) : null;
+      if (ck) { e.preventDefault(); drag = { mode: 'handle', a: cs, k: ck, start: p, orig: clone(cs), pushed: false }; return; }
+      if (onPg && hitAnn(pg, p) === cs && t !== 'text') {
+        e.preventDefault(); drag = { mode: 'move', a: cs, start: p, orig: clone(cs), pushed: false }; return;
+      }
+    }
+    // 文字の道具で書いた文字を押したら、新しく書かずにその文字をつかむ。動かせば移動、動かさずに離せば書き直し
+    // （Macのプレビューと同じく：押してそのまま動かせば移動、選んである文字をもう一度押すかダブルクリックで書き直し）
+    if (t === 'text') {
+      var th = hitAnn(pg, p);
+      if (th && th.t === 'text') {
+        e.preventDefault();
+        var wasSel = S.selAnn === th.id;
+        S.selAnn = th.id; renderProps(); drawAnnLayer();
+        drag = { mode: 'move', a: th, start: p, orig: clone(th), pushed: false, editOnClick: wasSel }; return;
+      }
+    }
+    if (t === 'pin') { pushUndo(); st = STYLE.pin; addAnn(pg, { t: 'pin', x: p[0], y: p[1], n: nextPinNo(pg), color: st.color, size: st.size }); afterChange(); return; }
+    if (t === 'stamp') {
+      pushUndo(); st = STYLE.stamp;
+      var sa2 = addAnn(pg, { t: 'stamp', x: p[0], y: p[1], text: st.text, color: st.color, size: st.size, shape: st.shape || 'rect', font: st.font, bold: st.bold, top: st.top || '', date: st.date || (st.shape === 'dateseal' ? todayShort() : '') });
+      afterChange();
+      if (sa2.shape === 'seal' && !String(sa2.text || '').trim()) { e.preventDefault(); openEditor(sa2, false); }
+      return;
+    }
+    if (t === 'text') { e.preventDefault(); if (phraseOn) { placePhrase(pg, p, phraseOn); return; } openEditor(newTextAnn(pg, p), true); return; }
+    if (t === 'retext') {
+      e.preventDefault();
+      if (!textGeo(pg)) {
+        // 文字の情報をまだ読んでいなければ、読み終えてから同じ所で書き換えを始める
+        var uid0 = pg.uid;
+        loadText(pg).then(function () { if (curPage() && curPage().uid === uid0 && S.tool === 'retext' && !editor) startRetext(curPage(), p); });
+        return;
+      }
+      startRetext(pg, p);
+      return;
+    }
+    if (t === 'sign') { e.preventDefault(); placeSign(pg, p); return; }
+    if (t === 'image') { pendingImagePt = p; $('imageInput').value = ''; $('imageInput').click(); return; }
+    if (t === 'pen') { drag = { mode: 'pen', preview: { t: 'pen', pts: [p], color: STYLE.pen.color, width: STYLE.pen.width } }; drawAnnLayer(); return; }
+    if (t === 'arrow') { drag = { mode: 'new', start: p, preview: { t: 'arrow', x1: p[0], y1: p[1], x2: p[0], y2: p[1], color: STYLE.arrow.color, width: STYLE.arrow.width } }; return; }
+    if (t === 'callout') { drag = { mode: 'new', start: p, preview: { t: 'callout', ax: p[0], ay: p[1], x: p[0], y: p[1], text: '説明', color: STYLE.callout.color, size: STYLE.callout.size, width: STYLE.callout.width } }; return; }
+    // 四角の道具
+    var base = { x: p[0], y: p[1], w: 0, h: 0 };
+    if (t === 'marker') base.color = STYLE.marker.color;
+    if (t === 'box') { base.color = STYLE.box.color; base.width = STYLE.box.width; base.dash = STYLE.box.dash; }
+    if (t === 'spot') base.dark = STYLE.spot.dark;
+    if (t === 'mask') base.kind = STYLE.mask.kind;
+    if (t === 'mark') { base.color = STYLE.mark.color; base.width = STYLE.mark.width; base.shape = STYLE.mark.shape; }
+    base.t = t;
+    drag = { mode: 'new', start: p, preview: base };
+  });
+
+  annCanvas.addEventListener('pointermove', function (e) {
+    if (e.pointerType === 'touch' && touchPts[e.pointerId]) touchPts[e.pointerId] = [e.clientX, e.clientY];
+    if (gesture) { moveGesture(); return; }
+    if (drag && drag.mode === 'pan') { viewport.scrollLeft = drag.sl - (e.clientX - drag.x); viewport.scrollTop = drag.st - (e.clientY - drag.y); return; }
+    var pg = curPage(); if (!pg) return;
+    var p = ptOf(e);
+    var overOwn = !drag && hoverCursor(pg, p);
+    if (!drag && overOwn && S.tool === 'text') { if (hoverSeg) { hoverSeg = null; scheduleDraw(); } return; }
+    if (!drag && (S.tool === 'retext' || (S.tool === 'text' && STYLE.text.font === 'auto'))) {
+      var hs = findSeg(pg, p, S.tool === 'retext' ? 3 : 140);
+      if ((hs && hs.vertical && S.tool === 'retext')) hs = null;
+      if (hs !== hoverSeg) { hoverSeg = hs; scheduleDraw(); }
+      return;
+    }
+    if (!drag) return;
+    var dx = p[0] - (drag.start ? drag.start[0] : 0), dy = p[1] - (drag.start ? drag.start[1] : 0), a, o;
+    if (drag.mode === 'pen') {
+      var last = drag.preview.pts[drag.preview.pts.length - 1];
+      if (Math.hypot(p[0] - last[0], p[1] - last[1]) * S.zoom >= 1.5) drag.preview.pts.push([+p[0].toFixed(2), +p[1].toFixed(2)]);
+      scheduleDraw(); return;
+    }
+    if (drag.mode === 'new') {
+      a = drag.preview;
+      if (a.t === 'arrow') { a.x2 = p[0]; a.y2 = p[1]; }
+      else if (a.t === 'callout') { a.x = p[0]; a.y = p[1]; }
+      else { a.w = dx; a.h = dy; }
+      scheduleDraw(); return;
+    }
+    if (!drag.pushed && Math.hypot(dx, dy) * S.zoom < 2) return;
+    if (!drag.pushed) { pushUndo(); drag.pushed = true; }
+    a = drag.a; o = drag.orig;
+    if (drag.mode === 'move') {
+      ['x', 'ax', 'x1', 'x2'].forEach(function (k) { if (o[k] !== undefined) a[k] = o[k] + dx; });
+      ['y', 'ay', 'y1', 'y2'].forEach(function (k) { if (o[k] !== undefined) a[k] = o[k] + dy; });
+      if (o.pts) a.pts = o.pts.map(function (q) { return [q[0] + dx, q[1] + dy]; });
+    } else if (drag.mode === 'handle') {
+      var k = drag.k;
+      if (k === 'p1') { a.x1 = o.x1 + dx; a.y1 = o.y1 + dy; }
+      else if (k === 'p2') { a.x2 = o.x2 + dx; a.y2 = o.y2 + dy; }
+      else if (k === 'anchor') { a.ax = o.ax + dx; a.ay = o.ay + dy; }
+      else if (k === 'ml' || k === 'mr') {
+        var ow = o.bw > 0 ? o.bw : textBox(o.text, o.size, o).w, minW = a.size * 1.2;
+        if (k === 'mr') a.bw = Math.max(minW, ow + dx);
+        else { var nw2 = Math.max(minW, ow - dx); a.x = o.x + (ow - nw2); a.bw = nw2; }
+      }
+      else {
+        var x0 = o.x, y0 = o.y, x1 = o.x + o.w, y1 = o.y + o.h;
+        if (k[1] === 'l') x0 += dx; else x1 += dx;
+        if (k[0] === 't') y0 += dy; else y1 += dy;
+        if (a.t === 'image' && !e.shiftKey) { // 画像は縦横の比を保つ
+          var ratio = o.h / o.w, nw = Math.abs(x1 - x0);
+          var nh = nw * ratio;
+          if (k[0] === 't') y0 = y1 - nh; else y1 = y0 + nh;
+        }
+        a.x = Math.min(x0, x1); a.y = Math.min(y0, y1); a.w = Math.abs(x1 - x0); a.h = Math.abs(y1 - y0);
+      }
+    }
+    scheduleDraw();
+  });
+
+  // 指している所に合わせて矢印の形を変える。つかめる注記の上なら true
+  function hoverCursor(pg, p) {
+    var sa = findAnn(S.selAnn), onH = !!(sa && pg.ann.indexOf(sa) >= 0 && hitHandle(sa, p)), h = hitAnn(pg, p), over = false;
+    if (S.tool === 'select') over = !!h;
+    else if (S.tool === 'text') over = !!(h && h.t === 'text');
+    else if (S.tool !== 'retext') over = !!sa && h === sa;
+    var hk = onH ? hitHandle(sa, p) : null;
+    sheet.classList.toggle('over-handle', onH && hk !== 'ml' && hk !== 'mr');
+    sheet.classList.toggle('over-side', hk === 'ml' || hk === 'mr');
+    sheet.classList.toggle('over-item', !onH && over);
+    return onH || over;
+  }
+  function endDrag(e) {
+    if (e && e.pointerType === 'touch') delete touchPts[e.pointerId];
+    if (gesture) { if (touchCount() < 2) finishGesture(); return; }
+    if (!drag) return;
+    var pg = curPage(), d = drag; drag = null;
+    if (!pg) return;
+    if (d.mode === 'move' && d.editOnClick && !d.pushed) { openEditor(d.a, false); return; }
+    if (d.mode === 'pen') {
+      if (d.preview.pts.length) { pushUndo(); addAnn(pg, d.preview); afterChange(); }
+      return;
+    }
+    if (d.mode === 'new') {
+      var a = d.preview, small;
+      if (a.t === 'arrow') {
+        if (Math.hypot(a.x2 - a.x1, a.y2 - a.y1) < 6) { a.x2 = a.x1 + 60; a.y2 = a.y1 - 40; }
+      } else if (a.t === 'callout') {
+        if (Math.hypot(a.x - a.ax, a.y - a.ay) < 6) { a.x = a.ax + 30; a.y = a.ay - 50; }
+        pushUndo(); addAnn(pg, a); afterChange();
+        openEditor(a, false);
+        return;
+      } else {
+        normRect(a);
+        small = a.w < 4 && a.h < 4;
+        if (small) {
+          var dw = a.t === 'marker' ? 120 : 140, dh = a.t === 'marker' ? 18 : 50;
+          if (a.t === 'mark') { var ms = STYLE.mark.size; dw = a.shape === 'ring' ? ms * 3 : ms; dh = a.shape === 'ring' ? ms * 1.7 : ms; }
+          a.x -= dw / 2; a.y -= dh / 2; a.w = dw; a.h = dh;
+        }
+      }
+      pushUndo(); addAnn(pg, a); afterChange(); return;
+    }
+    if (d.pushed) { if (d.a.w !== undefined) normRect(d.a); afterChange(); }
+  }
+  annCanvas.addEventListener('pointerleave', function () { if (hoverSeg) { hoverSeg = null; scheduleDraw(); } });
+  annCanvas.addEventListener('pointerup', endDrag);
+  annCanvas.addEventListener('pointercancel', endDrag);
+  annCanvas.addEventListener('dblclick', function (e) {
+    var pg = curPage(); if (!pg) return;
+    var a = hitAnn(pg, ptOf(e));
+    if (a && (a.t === 'text' || a.t === 'callout' || a.t === 'retext' || (a.t === 'stamp' && a.shape !== 'dateseal'))) { S.selAnn = a.id; openEditor(a, false); }
+  });
+
+  function afterChange() { thumbDirty(S.cur); drawAnnLayer(); renderProps(); }
+
+  // 「文字」の道具：近くの文字に合わせる
+  var lastMatch = null;
+  function newTextAnn(pg, p) {
+    var st = STYLE.text;
+    var a = { t: 'text', x: p[0], y: p[1] - st.size * 0.65, text: '', color: st.color, size: st.size, look: st.look, font: st.font === 'auto' ? 'ui' : st.font, bold: st.bold };
+    lastMatch = null;
+    if (st.font === 'auto') {
+      var m = matchNear(pg, p);
+      lastMatch = m || { none: true };
+      if (m) {
+        a.font = m.font.pdfKey || m.font.key; a.bold = m.font.pdfKey ? false : m.font.bold; a.size = m.size; a.color = m.ink; a.look = 'plain'; a.srcFont = m.font.raw;
+        a.y = m.sameLine && m.seg.base != null ? m.seg.base - m.size : p[1] - m.size * 0.65;
+      }
+      renderProps();
+    }
+    return a;
+  }
+
+  /* 文字の入力欄 */
+  var editor = null;
+  function openEditor(a, isNew) {
+    commitEditor();
+    var ta = el('textarea', { class: 'text-editor', 'aria-label': '文字を入れる' });
+    var size = a.size * S.zoom, b = annBounds(a);
+    var x = a.t === 'stamp' ? b.x : (a.t === 'callout' ? a.x : a.x);
+    var y = a.t === 'stamp' ? b.y : a.y;
+    ta.style.left = (x * S.zoom) + 'px'; ta.style.top = (y * S.zoom) + 'px';
+    ta.style.fontSize = Math.max(12, size) + 'px'; ta.style.color = a.color === '#ffffff' ? '#1f2933' : a.color;
+    ta.style.fontWeight = a.bold === false ? '400' : '700'; ta.style.fontFamily = fontFamily(a);
+    if (a.t === 'retext' || a.t === 'text') { ta.style.left = (x * S.zoom - 6) + 'px'; ta.style.top = (y * S.zoom - 4) + 'px'; }
+    if (a.t === 'stamp' && a.shape === 'seal') ta.placeholder = '名前（4文字まで）';
+    ta.style.width = (a.t === 'text' && a.bw > 0 ? (a.bw * S.zoom + 16) : Math.max(160, (b.w + 40) * S.zoom)) + 'px';
+    ta.value = a.text || '';
+    sheet.appendChild(ta);
+    var grip = null;
+    if (a.t === 'text' || a.t === 'stamp') {
+      grip = el('div', { class: 'text-grip', title: 'つかんで動かす', 'aria-hidden': 'true' });
+      grip.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg>';
+      sheet.appendChild(grip);
+      var placeGrip = function () { grip.style.left = (parseFloat(ta.style.left) - 26) + 'px'; grip.style.top = ta.style.top; };
+      placeGrip();
+      var gd = null;
+      grip.addEventListener('pointerdown', function (ev) {
+        ev.preventDefault(); ev.stopPropagation(); grip._busy = true; grip.setPointerCapture(ev.pointerId);
+        gd = { x: ev.clientX, y: ev.clientY, ax: a.x, ay: a.y, l: parseFloat(ta.style.left), t: parseFloat(ta.style.top), pushed: false };
+      });
+      grip.addEventListener('pointermove', function (ev) {
+        if (!gd) return;
+        var dx = ev.clientX - gd.x, dy = ev.clientY - gd.y;
+        if (!gd.pushed && Math.hypot(dx, dy) < 2) return;
+        if (!gd.pushed) { gd.pushed = true; if (!isNew) pushUndo(); }
+        a.x = gd.ax + dx / S.zoom; a.y = gd.ay + dy / S.zoom;
+        ta.style.left = (gd.l + dx) + 'px'; ta.style.top = (gd.t + dy) + 'px'; placeGrip();
+        if (!isNew) scheduleDraw();
+      });
+      grip.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+      var gEnd = function () { if (gd) { gd = null; ta.focus({ preventScroll: true }); } setTimeout(function () { grip._busy = false; }, 0); };
+      grip.addEventListener('pointerup', gEnd); grip.addEventListener('pointercancel', gEnd);
+    }
+    editor = { ta: ta, a: a, isNew: isNew, before: a.text, grip: grip };
+    if (!isNew) { a._editing = true; }
+    ta.focus({ preventScroll: true }); ta.select();
+    setTimeout(function () { if (editor && editor.ta === ta && document.activeElement !== ta) ta.focus({ preventScroll: true }); }, 0);
+    ta.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); commitEditor(); }
+      if (e.key === 'Escape') { e.preventDefault(); commitEditor(); } // Esc で書き終える（打った字は残す。消したいときは「戻す」）
+      e.stopPropagation();
+    });
+    ta.addEventListener('blur', function () { setTimeout(function () { if (editor && editor.ta === ta && (gripBusy() || document.activeElement === ta)) return; commitEditor(); }, 0); });
+  }
+  function gripBusy() { return !!(editor && editor.grip && editor.grip._busy); }
+  function commitEditor() {
+    if (!editor) return;
+    var ed = editor; editor = null;
+    setTimeout(afterEditorClosed, 0);
+    var v = ed.ta.value.replace(/\s+$/, '').slice(0, 2000);
+    ed.ta.remove(); if (ed.grip) ed.grip.remove();
+    delete ed.a._editing;
+    var pg = curPage();
+    if (ed.isNew) {
+      if (v && pg) { pushUndo(); ed.a.text = v; addAnn(pg, ed.a); afterChange(); }
+      return;
+    }
+    if (v !== ed.before) {
+      if (!v && ed.a.t !== 'callout' && ed.a.t !== 'retext') { pushUndo(); removeAnn(ed.a.id); return; }
+      if (ed.a.t === 'retext') { pushUndo(); ed.a.text = v; afterChange(); return; }
+      pushUndo(); ed.a.text = v || ' '; afterChange();
+    }
+  }
+  function cancelEditor() { if (!editor) return; var ed = editor; editor = null; setTimeout(afterEditorClosed, 0); ed.ta.remove(); if (ed.grip) ed.grip.remove(); delete ed.a._editing; drawAnnLayer(); }
+
+  function removeAnn(id) {
+    var pg = curPage(); if (!pg) return;
+    pg.ann = pg.ann.filter(function (a) { return a.id !== id; });
+    if (S.selAnn === id) S.selAnn = null;
+    afterChange();
+  }
+
+  /* 画像を貼る道具 */
+  var pendingImagePt = null;
+  $('imageInput').addEventListener('change', function () {
+    var f = this.files && this.files[0], pg = curPage();
+    if (!f || !pg) return;
+    if (!isImage(f)) { toast('画像のファイルを選んでください', true); return; }
+    if (f.size > 15 * 1024 * 1024) { toast('画像が大きすぎます（15MBまで）', true); return; }
+    var r = new FileReader();
+    r.onload = function () {
+      loadImg(r.result).then(function (im) {
+        // 大きな画像は縮めて PNG にする（容量を抑える）
+        var maxPx = 1600, s = Math.min(1, maxPx / Math.max(im.naturalWidth, im.naturalHeight));
+        var c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * s); c.height = Math.round(im.naturalHeight * s);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        var data = c.toDataURL('image/png');
+        var d = dispSize(pg), w = d[0] / 3, h = w * c.height / c.width;
+        var p = pendingImagePt || [d[0] / 2, d[1] / 2];
+        pushUndo(); addAnn(pg, { t: 'image', x: p[0] - w / 2, y: p[1] - h / 2, w: w, h: h, data: data }); afterChange();
+        setTool('select');
+      }, function () { toast('画像を読み込めませんでした', true); });
+    };
+    r.readAsDataURL(f);
+  });
+
+  /* ---------- 左のページ一覧 ---------- */
+  var thumbsEl = $('thumbs'), thumbCache = {}, thumbQueue = [], thumbBusy = false, io = null;
+  // ページ一覧の印（黒塗り・書き換え・注記の数）。注記を足したり消したりしたらすぐ直す
+  function setBadge(item, pg) {
+    var mk = item.querySelector('.mk'), t = !pg.ann.length ? '' : pg.ann.some(function (a) { return a.t === 'mask'; }) ? '黒塗り' : pg.ann.some(function (a) { return a.t === 'retext'; }) ? '書き換え' : '注記' + pg.ann.length;
+    if (!t) { if (mk) mk.remove(); return; }
+    if (!mk) { mk = el('span', { class: 'mk' }); var del = item.querySelector('.th-del'); item.insertBefore(mk, del || null); }
+    mk.textContent = t;
+  }
+  function thumbDirty(uid) { if (!uid) return; delete thumbCache[uid]; var item = thumbsEl.querySelector('[data-uid="' + uid + '"]'); if (item) { var pg = pageByUid(uid); if (pg) setBadge(item, pg); queueThumb(item); } }
+  function queueThumb(item) { if (thumbQueue.indexOf(item) < 0) thumbQueue.push(item); pumpThumbs(); }
+  function pumpThumbs() {
+    if (thumbBusy) return;
+    var item = thumbQueue.shift(); if (!item) return;
+    var pg = pageByUid(item.dataset.uid);
+    if (!pg || !item.isConnected) { pumpThumbs(); return; }
+    thumbBusy = true;
+    var dpr = Math.min(2, window.devicePixelRatio || 1), d = dispSize(pg);
+    var sc = Math.min(110 * dpr / d[0], 143 * dpr / d[1]);
+    var c = document.createElement('canvas');
+    libsReady.then(function () { return renderBase(pg, c, sc); }).then(function () {
+      var base = document.createElement('canvas'); base.width = c.width; base.height = c.height; base.getContext('2d').drawImage(c, 0, 0);
+      drawAnns(c.getContext('2d'), pg, sc, base);
+      c.style.width = (c.width / dpr) + 'px';
+      thumbCache[pg.uid] = c;
+      var box = item.querySelector('.box'); box.innerHTML = ''; box.appendChild(c);
+    }).catch(function (err) { console.error(err); }).then(function () { thumbBusy = false; pumpThumbs(); });
+  }
+
+  function renderThumbs() {
+    if (io) io.disconnect();
+    io = new IntersectionObserver(function (ents) {
+      ents.forEach(function (en) { if (en.isIntersecting) { io.unobserve(en.target); if (!thumbCache[en.target.dataset.uid]) queueThumb(en.target); } });
+    }, { root: thumbsEl, rootMargin: '300px' });
+    thumbQueue = [];
+    var frag = document.createDocumentFragment();
+    S.pages.forEach(function (pg, i) {
+      var src = S.sources[pg.src];
+      var item = el('div', { class: 'thumb', 'data-uid': pg.uid, draggable: 'true', title: (src ? src.name + ' の ' + (pg.idx + 1) + 'ページ目' : '白紙') });
+      item.appendChild(el('div', { class: 'box' }));
+      var no = el('div', { class: 'no' });
+      var dot = el('span', { class: 'dot' }); dot.style.background = src ? src.color : '#ccc';
+      no.appendChild(dot); no.appendChild(document.createTextNode(String(i + 1)));
+      item.appendChild(no);
+      setBadge(item, pg);
+      item.appendChild(el('button', { type: 'button', class: 'th-del', title: 'このページを削除（戻す で元に戻せます）', 'aria-label': (i + 1) + 'ページ目を削除' }, '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>'));
+      if (thumbCache[pg.uid]) item.querySelector('.box').appendChild(thumbCache[pg.uid]);
+      else io.observe(item);
+      frag.appendChild(item);
+    });
+    thumbsEl.innerHTML = '';
+    thumbsEl.appendChild(frag);
+    markThumbs();
+  }
+  function markThumbs() {
+    var n = 0;
+    Array.prototype.forEach.call(thumbsEl.children, function (it) {
+      var uid = it.dataset.uid;
+      it.classList.toggle('is-sel', !!S.sel[uid]); it.classList.toggle('is-cur', uid === S.cur);
+      if (S.sel[uid]) n++;
+    });
+    $('opDelT').textContent = n > 1 ? n + 'ページ削除' : '削除';
+    $('opDel').title = n > 1 ? '選んだ' + n + 'ページを削除' : '今のページを削除';
+    $('selInfo').textContent = S.pages.length ? (n ? '選択 ' + n + ' / 全' + S.pages.length + 'ページ' : '全' + S.pages.length + 'ページ') : 'ページはまだありません';
+    var cur = thumbsEl.querySelector('.is-cur');
+    if (cur && cur.scrollIntoView && !markThumbs._noScroll) {
+      var r = cur.getBoundingClientRect(), pr = thumbsEl.getBoundingClientRect();
+      if (r.top < pr.top || r.bottom > pr.bottom) cur.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  var lastClicked = null, multiSel = false;
+  // 最後に触った所（ページ一覧か、ページの上か）。Delete で何を消すかを決める
+  var lastArea = 'page';
+  $('sidePanel').addEventListener('pointerdown', function () { lastArea = 'pages'; }, true);
+  $('stage').addEventListener('pointerdown', function () { lastArea = 'page'; }, true);
+  $('tools').addEventListener('pointerdown', function () { lastArea = 'page'; }, true);
+  thumbsEl.addEventListener('click', function (e) {
+    var it = e.target.closest('.thumb'); if (!it) return;
+    if (e.target.closest('.th-del')) { e.stopPropagation(); deletePages([it.dataset.uid]); return; }
+    var uid = it.dataset.uid;
+    if (e.shiftKey && lastClicked) {
+      var a = pageIndex(lastClicked), b = pageIndex(uid);
+      if (!(e.ctrlKey || e.metaKey)) S.sel = {};
+      for (var i = Math.min(a, b); i <= Math.max(a, b); i++) S.sel[S.pages[i].uid] = true;
+    } else if (e.ctrlKey || e.metaKey || multiSel) {
+      if (S.sel[uid]) delete S.sel[uid]; else S.sel[uid] = true;
+      lastClicked = uid;
+    } else { S.sel = {}; S.sel[uid] = true; lastClicked = uid; }
+    goTo(uid);
+  });
+  function goTo(uid) { if (S.cur !== uid) { S.cur = uid; S.selAnn = null; markThumbs._noScroll = true; showPage(); markThumbs._noScroll = false; } else markThumbs(); }
+
+  // ドラッグで並べ替え（選んだページをまとめて動かせる）
+  var dragUids = null, dropTarget = null;
+  thumbsEl.addEventListener('dragstart', function (e) {
+    var it = e.target.closest('.thumb'); if (!it) return;
+    var uid = it.dataset.uid;
+    dragUids = S.sel[uid] ? selUids() : [uid];
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', 'pages'); } catch (x) {}
+    dragUids.forEach(function (u) { var n = thumbsEl.querySelector('[data-uid="' + u + '"]'); if (n) n.classList.add('dragging'); });
+  });
+  thumbsEl.addEventListener('dragover', function (e) {
+    if (!dragUids) return;
+    e.preventDefault();
+    var it = e.target.closest('.thumb');
+    clearDrop();
+    if (!it) return;
+    var r = it.getBoundingClientRect(), after = (e.clientX - r.left) > r.width / 2;
+    it.classList.add(after ? 'drop-after' : 'drop-before');
+    dropTarget = { uid: it.dataset.uid, after: after };
+  });
+  thumbsEl.addEventListener('drop', function (e) {
+    if (!dragUids) return;
+    e.preventDefault(); e.stopPropagation();
+    if (dropTarget && dragUids.indexOf(dropTarget.uid) < 0) movePages(dragUids, dropTarget.uid, dropTarget.after);
+    endThumbDrag();
+  });
+  thumbsEl.addEventListener('dragend', endThumbDrag);
+  function clearDrop() { Array.prototype.forEach.call(thumbsEl.querySelectorAll('.drop-before,.drop-after'), function (n) { n.classList.remove('drop-before', 'drop-after'); }); }
+  function endThumbDrag() { clearDrop(); Array.prototype.forEach.call(thumbsEl.querySelectorAll('.dragging'), function (n) { n.classList.remove('dragging'); }); dragUids = null; dropTarget = null; }
+
+  function movePages(uids, targetUid, after) {
+    pushUndo();
+    var moving = S.pages.filter(function (p) { return uids.indexOf(p.uid) >= 0; });
+    var rest = S.pages.filter(function (p) { return uids.indexOf(p.uid) < 0; });
+    var at = 0; for (var i = 0; i < rest.length; i++) if (rest[i].uid === targetUid) { at = i + (after ? 1 : 0); break; }
+    Array.prototype.splice.apply(rest, [at, 0].concat(moving));
+    S.pages = rest;
+    refreshAll();
+    toast(moving.length + 'ページを動かしました');
+  }
+
+  /* ---------- ページの操作 ---------- */
+  function targetUids() { var u = selUids(); if (!u.length && S.cur) u = [S.cur]; return u; }
+  function rotatePages(delta) {
+    var uids = targetUids(); if (!uids.length) return;
+    commitEditor(); pushUndo();
+    uids.forEach(function (uid) {
+      var pg = pageByUid(uid), d = dispSize(pg), m = rotMatrix(delta, d[0], d[1]);
+      pg.ann.forEach(function (a) { rotateAnn(a, m); });
+      pg.rot = (((pg.rot + delta) % 360) + 360) % 360;
+      delete thumbCache[uid];
+    });
+    refreshAll();
+  }
+  function rotateAnn(a, m) {
+    var p;
+    if (a.t === 'arrow') { p = applyM(m, a.x1, a.y1); a.x1 = p[0]; a.y1 = p[1]; p = applyM(m, a.x2, a.y2); a.x2 = p[0]; a.y2 = p[1]; return; }
+    if (a.t === 'pen') { a.pts = a.pts.map(function (q) { return applyM(m, q[0], q[1]); }); return; }
+    if (a.t === 'callout') { p = applyM(m, a.ax, a.ay); a.ax = p[0]; a.ay = p[1]; p = applyM(m, a.x, a.y); a.x = p[0]; a.y = p[1]; a.rot = (((a.rot || 0) + m.deg) % 360 + 360) % 360; return; }
+    if (a.t === 'retext') { // 覆いの四角と字の置き場所を一緒に回す
+      var c1 = applyM(m, a.cx, a.cy), c2 = applyM(m, a.cx + a.cw, a.cy + a.ch);
+      a.cx = Math.min(c1[0], c2[0]); a.cy = Math.min(c1[1], c2[1]); a.cw = Math.abs(c2[0] - c1[0]); a.ch = Math.abs(c2[1] - c1[1]);
+    }
+    if (/^(text|retext|stamp)$/.test(a.t)) a.rot = (((a.rot || 0) + m.deg) % 360 + 360) % 360;
+    if (isRectAnn(a)) {
+      var p1 = applyM(m, a.x, a.y), p2 = applyM(m, a.x + a.w, a.y + a.h);
+      a.x = Math.min(p1[0], p2[0]); a.y = Math.min(p1[1], p2[1]); a.w = Math.abs(p2[0] - p1[0]); a.h = Math.abs(p2[1] - p1[1]);
+      if (a.t === 'image') { /* 画像は向きを変えずに置き直す（縦横の比を保つ） */
+        var cx = a.x + a.w / 2, cy = a.y + a.h / 2, w = a.h, h = a.w; a.w = w; a.h = h; a.x = cx - w / 2; a.y = cy - h / 2;
+      }
+      return;
+    }
+    p = applyM(m, a.x, a.y); a.x = p[0]; a.y = p[1];
+  }
+  function deletePages(only) {
+    var uids = Array.isArray(only) ? only : targetUids(); if (!uids.length) return;
+    commitEditor(); pushUndo();
+    var i = pageIndex(S.cur);
+    S.pages = S.pages.filter(function (p) { return uids.indexOf(p.uid) < 0; });
+    S.sel = {};
+    S.cur = S.pages.length ? S.pages[Math.min(Math.max(0, i), S.pages.length - 1)].uid : null;
+    if (S.cur) S.sel[S.cur] = true;
+    refreshAll();
+    toast(uids.length + 'ページを削除しました（戻す で元に戻せます）');
+  }
+  function duplicatePages() {
+    var uids = targetUids(); if (!uids.length) return;
+    commitEditor(); pushUndo();
+    var lastIdx = -1, copies = [];
+    uids.forEach(function (uid) {
+      var pg = pageByUid(uid), cp = clone(pg); cp.uid = nid('p');
+      cp.ann.forEach(function (a) { var old = a.id; a.id = nid('a'); if (imgCache[old]) imgCache[a.id] = imgCache[old]; });
+      copies.push(cp); lastIdx = Math.max(lastIdx, pageIndex(uid));
+    });
+    Array.prototype.splice.apply(S.pages, [lastIdx + 1, 0].concat(copies));
+    S.sel = {}; copies.forEach(function (c) { S.sel[c.uid] = true; });
+    S.cur = copies[0].uid;
+    refreshAll();
+  }
+  function insertBlank() {
+    var cur = curPage(); commitEditor(); pushUndo();
+    var d = cur ? dispSize(cur) : A4;
+    var pg = { uid: nid('p'), src: null, idx: 0, w: d[0], h: d[1], rot: 0, ann: [] };
+    S.pages.splice(cur ? pageIndex(cur.uid) + 1 : S.pages.length, 0, pg);
+    S.sel = {}; S.sel[pg.uid] = true; S.cur = pg.uid;
+    refreshAll();
+  }
+
+  /* ---------- ファイルの一覧 ---------- */
+  function renderFiles() {
+    var box = $('fileList'); box.innerHTML = '';
+    var counts = {};
+    S.pages.forEach(function (p) { if (p.src) counts[p.src] = (counts[p.src] || 0) + 1; });
+    var nFiles = Object.keys(counts).length;
+    Object.keys(S.sources).forEach(function (id) {
+      if (!counts[id]) return;
+      var s = S.sources[id];
+      var chip = el('div', { class: 'file-chip', title: s.name + '（クリックでこのファイルのページを選ぶ）', 'data-src': id });
+      var dot = el('span', { class: 'dot' }); dot.style.background = s.color;
+      chip.appendChild(dot);
+      chip.appendChild(el('span', { class: 'nm', text: s.name }));
+      chip.appendChild(el('span', { class: 'ct', text: counts[id] + 'ページ' }));
+      // ファイルが2つ以上のときだけ、まとめて外す×を出す（1つだけのときは押し間違いで全部消えるので出さない）
+      if (nFiles > 1) chip.appendChild(el('button', { type: 'button', class: 'chip-x', title: 'このファイルのページをすべて外す（もう一度押すと外します）', 'aria-label': s.name + ' のページをすべて外す', text: '×' }));
+      box.appendChild(chip);
+    });
+  }
+  $('fileList').addEventListener('click', function (e) {
+    var chip = e.target.closest('.file-chip'); if (!chip) return;
+    var id = chip.dataset.src;
+    var xb = e.target.closest('button');
+    if (xb) {
+      if (!xb.classList.contains('is-armed')) { // 押し間違いで消えないよう、2回目で外す
+        var n = S.pages.filter(function (p) { return p.src === id; }).length;
+        xb.classList.add('is-armed'); xb.textContent = n + 'ページを外す';
+        setTimeout(function () { if (xb.isConnected) { xb.classList.remove('is-armed'); xb.textContent = '×'; } }, 3000);
+        return;
+      }
+      commitEditor(); pushUndo();
+      S.pages = S.pages.filter(function (p) { return p.src !== id; });
+      S.sel = {}; if (!pageByUid(S.cur)) S.cur = S.pages.length ? S.pages[0].uid : null;
+      refreshAll(); toast('ファイルを外しました（戻す で元に戻せます）');
+      return;
+    }
+    S.sel = {}; var first = null;
+    S.pages.forEach(function (p) { if (p.src === id) { S.sel[p.uid] = true; if (!first) first = p.uid; } });
+    if (first) goTo(first); markThumbs();
+  });
+
+  /* ---------- 道具と右の設定 ---------- */
+  function renderTools() {
+    var box = $('tools'); box.innerHTML = '';
+    TOOLS.forEach(function (t) {
+      if (t.sep) { box.appendChild(el('hr')); return; }
+      var b = el('button', { type: 'button', class: 'tool', 'data-tool': t.id, title: t.name + '（' + t.key.toUpperCase() + '）', 'aria-pressed': 'false' },
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + t.svg + '</svg>');
+      b.appendChild(document.createTextNode(t.name));
+      box.appendChild(b);
+    });
+    markTools();
+  }
+  function markTools() {
+    Array.prototype.forEach.call($('tools').querySelectorAll('.tool'), function (b) {
+      var on = b.dataset.tool === S.tool; b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    sheet.dataset.tool = S.tool;
+  }
+  function setTool(id) { if (id !== 'sign' && app.classList.contains('props-peek')) { app.classList.remove('props-peek'); if (S.fit !== 'free' && curPage()) setTimeout(showPage, 0); } commitEditor(); if (id !== 'text') phraseOn = null; S.tool = id; hoverSeg = null; lastMatch = null; if (id !== 'select') S.selAnn = null; markTools(); renderProps(); drawAnnLayer(); }
+  var lastToolPress = { id: null, t: 0 }, toolHinted = false;
+  function pressTool(id) {
+    var now = Date.now();
+    if (lastToolPress.id === id && now - lastToolPress.t < 450) return; // 指を離したときと click の二度呼びをまとめる
+    lastToolPress = { id: id, t: now };
+    setTool(id);
+    if (id === 'sign') { // 署名：まだ無ければ作る画面、あれば一覧を見せる
+      if (!loadSigns().length) { closeSheets(); openSignPad(); }
+      else if (isSmall()) openSheet('props');
+      else if (app.classList.contains('props-off')) { app.classList.add('props-peek'); if (S.fit !== 'free' && curPage()) showPage(); }
+      return;
+    }
+    if (isSmall()) {
+      closeSheets();
+      if (!toolHinted && id !== 'select' && id !== 'image') { toolHinted = true; toast('色や大きさは、右下の「設定」で変えられます'); }
+    }
+  }
+  $('tools').addEventListener('click', function (e) { var b = e.target.closest('.tool'); if (b) pressTool(b.dataset.tool); });
+  // タッチでは、続けて押したときに click が来ないことがあるので、指が離れた時点でも切り替える
+  $('tools').addEventListener('pointerup', function (e) { if (e.pointerType === 'mouse') return; var b = e.target.closest('.tool'); if (b) pressTool(b.dataset.tool); });
+
+  var NAMES = { sign: '署名', mark: 'チェック・丸囲み', pin: '番号ピン', callout: '引き出し線', arrow: '矢印', marker: 'マーカー', text: '文字', retext: '文字の書き換え', box: '枠', stamp: 'スタンプ', spot: 'スポットライト', mask: '黒塗り・ぼかし', pen: 'ペン', image: '画像' };
+  var HELP = {
+    select: '注記をクリックで選び、ドラッグで動かします。角の丸で大きさを変えます。文字はダブルクリックで直せます。',
+    pin: 'クリックした所に番号を置きます。番号は1つずつ増えます。',
+    callout: '指したい所からドラッグして、説明の札を置きます。離すと文字を入れられます。',
+    arrow: 'ドラッグで矢印を引きます。',
+    marker: 'ドラッグで蛍光ペンの帯を引きます。',
+    text: 'クリックした所に文字を入れます。「元の文字に合わせる」のときは、近くの文字の字体・大きさ・色に合わせます。Shift+Enterで改行、Enterで確定です。',
+    retext: '書き換えたい文字の上をクリックすると、その行を同じ字体で書き直せます。書き出すと、そのページは画像になり、元の字はファイルに残りません（ほかの字と書き直した字は検索できます）。',
+    box: 'ドラッグで囲みます。',
+    stamp: '形と文字を選んで、クリックした所に置きます。丸印・日付印も作れます。',
+    mark: 'タップ（クリック）した所に✓や✕を付けます。「丸で囲む」は、なぞった所を楕円で囲みます。申請書の選択肢に使えます。',
+    spot: 'ドラッグで囲んだ所だけを明るく残します。',
+    mask: 'ドラッグで隠します。書き出すと、そのページは画像になり、隠した文字は残りません。',
+    pen: 'ドラッグで自由に書きます。',
+    image: 'クリックした所に画像（署名や印影など）を置きます。',
+    sign: '保存した署名を選び、置きたい所をクリックします。置いた後はドラッグで動かし、角の丸で大きさを変えます。'
+  };
+
+  function renderProps() {
+    var box = $('props'), pg = curPage(), a = findAnn(S.selAnn);
+    var kind = a ? a.t : S.tool, st = a || STYLE[kind] || {};
+    var h = '';
+    h += '<div class="grp"><h3>' + (a ? '選んでいる注記：' + (a.sign ? '署名' : NAMES[a.t]) : (kind === 'select' ? '選ぶ' : NAMES[kind])) + '</h3><div class="muted">' + helpText(HELP[a ? 'select' : kind]) + '</div></div>';
+    if (kind === 'text' && !a) h += phraseHtml();
+    if (kind === 'sign' && !a) h += signListHtml();
+    if (kind === 'text' && !a) h += matchInfoHtml();
+    if (a && (a.t === 'text' || a.t === 'retext') && a.srcFont) h += '<div class="grp"><div class="note">' + (/^(Type3|PKText)/.test(a.srcFont) ? '元の字体：分かりません（画像にしたページの字のため）。近い字体で書きます。' : '元の字体名：' + escAttr(a.srcFont)) + '</div></div>';
+    if (a && (a.t === 'text' || a.t === 'retext')) h += missingNoteHtml(a);
+    if (/^(text|retext|callout|stamp)$/.test(kind)) h += fontRow(kind, st, !a && (kind === 'text' || kind === 'retext'));
+    if (/^(text|retext|callout|stamp)$/.test(kind) && !(kind === 'retext' && !a)) h += segRow('太さ', 'bold', [['true', '太字'], ['false', 'ふつう']], String(st.bold !== false));
+    if (kind === 'mark') h += segRow('形', 'shape', [['check', '✓ チェック'], ['cross', '✕ バツ'], ['ring', '○ 丸で囲む'], ['dot', '● 黒丸']], st.shape || 'check');
+    if (/^(pin|callout|arrow|text|retext|box|stamp|pen|marker|mark)$/.test(kind) && !(kind === 'retext' && !a)) {
+      h += '<div class="grp"><div class="lbl">色</div><div class="swatches" data-prop="color">';
+      COLORS.forEach(function (c) { h += '<button type="button" data-v="' + c + '" title="' + c + '" style="background:' + c + '" class="' + (String(st.color).toLowerCase() === c ? 'is-on' : '') + '"></button>'; });
+      h += '<input type="color" data-prop="color" value="' + (st.color || '#e53935') + '" title="ほかの色"></div></div>';
+    }
+    if (/^(arrow|box|pen|callout|mark)$/.test(kind)) h += rangeRow('線の太さ', 'width', st.width, 1, 12, 1);
+    if (/^(pin|callout|text|stamp)$/.test(kind) || (kind === 'retext' && a) || (kind === 'mark' && !a)) h += rangeRow('大きさ', 'size', st.size, 4, 72, 0.5, 'pt');
+    if (kind === 'box') h += segRow('線', 'dash', [['false', '実線'], ['true', '破線']], String(!!st.dash));
+    if (kind === 'text') h += segRow('見た目', 'look', [['outline', '白縁'], ['box', '白地'], ['plain', 'そのまま']], st.look);
+    if (kind === 'spot') h += rangeRow('まわりの暗さ', 'dark', Math.round((st.dark || 0.55) * 100), 15, 90, 5, '%');
+    if (kind === 'mask') h += segRow('隠し方', 'kind', [['black', '黒塗り'], ['white', '白塗り'], ['mosaic', 'モザイク'], ['blur', 'すりガラス']], st.kind);
+    if (kind === 'stamp') {
+      var shape = st.shape || 'rect';
+      h += segRow('形', 'shape', [['rect', '文字の札'], ['seal', '丸印'], ['dateseal', '日付印']], shape);
+      if (shape === 'rect') {
+        h += '<div class="grp"><div class="lbl">スタンプ</div><div class="stamps">';
+        STAMPS.forEach(function (s) { h += '<button type="button" data-stamp="' + s + '" class="' + (st.text === s ? 'is-on' : '') + '">' + s + '</button>'; });
+        h += '<button type="button" data-stamp="' + escAttr(todayLong()) + '">今日の日付</button>';
+        h += '</div><div class="lbl" style="margin-top:10px">自分で文字を入れる</div><input type="text" id="stampText" data-field="text" maxlength="30" value="' + escAttr(st.text || '') + '"></div>';
+      } else if (shape === 'seal') {
+        h += '<div class="grp"><div class="lbl">名前（4文字まで）</div><input type="text" id="stampText" data-field="text" maxlength="8" value="' + escAttr(st.text || '') + '"><div class="note">回覧の確認などに使う丸い印です。正式な押印の代わりにはなりません。</div></div>';
+      } else {
+        h += '<div class="grp"><div class="lbl">上の段（所属など）</div><input type="text" id="stampTop" data-field="top" maxlength="12" value="' + escAttr(st.top || '') + '">' +
+          '<div class="lbl" style="margin-top:8px">日付</div><input type="text" id="stampDate" data-field="date" maxlength="14" placeholder="' + escAttr(todayShort()) + '（空なら今日）" value="' + escAttr(st.date || '') + '">' +
+          '<div class="lbl" style="margin-top:8px">下の段（名前）</div><input type="text" id="stampName" data-field="text" maxlength="12" value="' + escAttr(st.text || '') + '"></div>';
+      }
+    }
+    if (a) {
+      h += '<div class="grp act">';
+      if (a.t === 'mask' || a.t === 'stamp' || a.t === 'box' || a.t === 'marker' || a.t === 'image' || a.t === 'mark') h += '<button type="button" data-act="copyAll">全ページの同じ位置に写す</button>';
+      if (a.t === 'text' || a.t === 'callout' || a.t === 'retext' || (a.t === 'stamp' && a.shape !== 'dateseal')) h += '<button type="button" data-act="edit">文字を直す</button>';
+      if (a.t === 'retext' && a.orig != null) h += '<button type="button" data-act="restoreText">元の文字に戻す</button>';
+      h += '<button type="button" data-act="front">いちばん前にする</button>';
+      h += '<button type="button" data-act="del" class="danger">この注記を消す（Delete）</button></div>';
+    }
+    if (pg) {
+      var pins = pg.ann.filter(function (x) { return x.t === 'pin'; }).length;
+      h += '<div class="grp act"><div class="lbl">このページ（注記' + pg.ann.length + '件）</div>';
+      if (pins) h += '<button type="button" data-act="renum">番号を1から振り直す</button>';
+      if (S.sources[pg.src] && S.sources[pg.src].kind === 'pdf') h += '<button type="button" data-act="copyText">このページの文字をコピー</button>';
+      if (pg.ann.length) h += '<button type="button" data-act="clearPage" class="danger">このページの注記をすべて消す</button>';
+      h += '</div>';
+    }
+    h += '<div class="grp keys"><div class="lbl">キーの操作</div>' +
+      '<kbd>V</kbd> 選ぶ <kbd>T</kbd> 文字 <kbd>R</kbd> 書き換え <kbd>C</kbd> チェック <kbd>W</kbd> 署名 <kbd>S</kbd> スタンプ <kbd>K</kbd> 黒塗り <kbd>H</kbd> マーカー <kbd>B</kbd> 枠 <kbd>A</kbd> 矢印 <kbd>L</kbd> 引き出し <kbd>1</kbd> 番号 <kbd>D</kbd> ペン <kbd>I</kbd> 画像 <kbd>G</kbd> スポット<br>' +
+      '<kbd>←</kbd><kbd>→</kbd> ページ <kbd>Delete</kbd> 消す <kbd>Esc</kbd> 選ぶに戻る<br><kbd>Ctrl</kbd>+<kbd>Z</kbd> 戻す <kbd>Ctrl</kbd>+<kbd>F</kbd> 探す <kbd>Ctrl</kbd>+<kbd>V</kbd> スクショを貼る <kbd>Ctrl</kbd>+<kbd>S</kbd> 書き出す</div>';
+    box.innerHTML = h;
+    updateMDot(kind, st);
+  }
+  // スマホの「設定」ボタンに、今の色を小さく出す
+  function updateMDot(kind, st) {
+    var d = $('mDot'); if (!d) return;
+    d.style.background = (st && st.color && /^(pin|callout|arrow|text|retext|box|stamp|pen|marker|mark)$/.test(kind)) ? st.color : '';
+  }
+
+  /* ---------- よく使う文字（名前・所属・日付など。この端末のこのブラウザにだけ残す） ---------- */
+  var PHRASE_KEY = 'pdfkoubou.phrases.v1', phraseOn = null;
+  function loadPhrases() { try { var a = JSON.parse(localStorage.getItem(PHRASE_KEY) || '[]'); return Array.isArray(a) ? a.filter(function (x) { return typeof x === 'string' && x.trim(); }).slice(0, 20) : []; } catch (e) { return []; } }
+  function savePhrases(list) { try { localStorage.setItem(PHRASE_KEY, JSON.stringify(list.slice(0, 20))); } catch (e) { toast('覚えられませんでした（この画面では保存が使えないことがあります）', true); } }
+  function dateWords() {
+    var d = new Date(), y = d.getFullYear(), m = d.getMonth() + 1, dd = d.getDate();
+    return [todayLong(), y + '年' + m + '月' + dd + '日', y + '/' + String(m).padStart(2, '0') + '/' + String(dd).padStart(2, '0')];
+  }
+  /* ---------- 署名：作って保存し、一覧から選んで置く（Macのプレビューと同じ流れ） ----------
+     保存先はこのブラウザの中（localStorage）だけ。どこにも送らない */
+  var SIGN_KEY = 'pdfkoubou.signs.v1', signMem = null, signPick = null;
+  function loadSigns() {
+    if (signMem) return signMem;
+    try { signMem = JSON.parse(localStorage.getItem(SIGN_KEY) || '[]') || []; } catch (e) { signMem = []; }
+    if (!Array.isArray(signMem)) signMem = [];
+    return signMem;
+  }
+  function saveSigns() {
+    try { localStorage.setItem(SIGN_KEY, JSON.stringify(signMem)); return true; }
+    catch (e) { toast('この画面では署名を覚えておけません。閉じるまでは使えます', true); return false; }
+  }
+  function signListHtml() {
+    var list = loadSigns();
+    if (signPick && !list.some(function (x) { return x.id === signPick; })) signPick = null;
+    if (!signPick && list.length) signPick = list[0].id;
+    var h = '<div class="grp"><div class="lbl">保存した署名</div>';
+    if (!list.length) h += '<div class="note">まだありません。「署名を作成」で作ると、次からは選ぶだけで置けます。</div>';
+    else {
+      h += '<div class="signs">';
+      list.forEach(function (x) {
+        h += '<div class="signw"><button type="button" class="sig' + (x.id === signPick ? ' is-on' : '') + '" data-sign="' + x.id + '" aria-pressed="' + (x.id === signPick) + '" aria-label="この署名を使う"><img src="' + x.data + '" alt=""></button>' +
+          '<button type="button" class="sig-x" data-sign-del="' + x.id + '" aria-label="この署名を消す">×</button></div>';
+      });
+      h += '</div>';
+    }
+    h += '<button type="button" class="sign-new" data-act="signNew">＋ 署名を作成</button>';
+    h += '<div class="muted" style="margin-top:6px;font-size:.8rem">署名はこのブラウザの中だけに保存します。どこにも送りません。</div></div>';
+    return h;
+  }
+  function delSign(b) {
+    if (!b.classList.contains('is-armed')) { // 押し間違いで消えないよう、2回目で消す
+      b.classList.add('is-armed'); b.textContent = '消す';
+      setTimeout(function () { if (b.isConnected) { b.classList.remove('is-armed'); b.textContent = '×'; } }, 3000);
+      return;
+    }
+    var id = b.dataset.signDel;
+    signMem = loadSigns().filter(function (x) { return x.id !== id; });
+    saveSigns(); if (signPick === id) signPick = null;
+    renderProps(); toast('署名を消しました（PDFに置いた署名はそのまま残ります）');
+  }
+  function placeSign(pg, p) {
+    var list = loadSigns(), sg = null;
+    list.forEach(function (x) { if (x.id === signPick) sg = x; });
+    if (!sg) sg = list[0];
+    if (!sg) { openSignPad(p); return; }
+    var w = Math.min(180, dispSize(pg)[0] / 3), h = w * sg.h / sg.w;
+    if (h > 70) { h = 70; w = h * sg.w / sg.h; }
+    pushUndo(); addAnn(pg, { t: 'image', sign: true, x: p[0] - w / 2, y: p[1] - h / 2, w: w, h: h, data: sg.data }); afterChange();
+  }
+
+  // 署名を書く枠（手書き署名アプリと同じく、揺れをならし、速さで太さを変える）
+  var sp = { strokes: [], cur: null, pendingPt: null };
+  var signCanvas = $('signCanvas'), sctx = signCanvas.getContext('2d');
+  function openSignPad(placeAt) {
+    sp.strokes = []; sp.cur = null; sp.pendingPt = placeAt || null;
+    $('signModal').hidden = false; $('signSave').disabled = true; $('signHint').hidden = false;
+    requestAnimationFrame(function () { sizeSignCanvas(); drawSignPad(); });
+  }
+  function closeSignPad() { $('signModal').hidden = true; sp.strokes = []; sp.cur = null; }
+  function sizeSignCanvas() {
+    var r = signCanvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    signCanvas.width = Math.max(1, Math.round(r.width * dpr)); signCanvas.height = Math.max(1, Math.round(r.height * dpr));
+  }
+  // 線は枠の幅を1000とした位置で持つ（枠の大きさが変わっても同じ形）
+  function signPt(e) {
+    var r = signCanvas.getBoundingClientRect(), k = 1000 / Math.max(1, r.width);
+    return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k, p: e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5, pen: e.pointerType === 'pen', t: e.timeStamp || 0 };
+  }
+  function strokeWidth(st, p) { return st.width * (0.55 + 0.9 * p); }
+  function drawStrokesTo(c, list, s, ox, oy) {
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    list.forEach(function (st) {
+      var pts = st.pts; if (!pts.length) return;
+      c.strokeStyle = c.fillStyle = st.color;
+      var X = function (q) { return ox + q.x * s; }, Y = function (q) { return oy + q.y * s; };
+      if (pts.length === 1) { c.beginPath(); c.arc(X(pts[0]), Y(pts[0]), strokeWidth(st, pts[0].p) * s / 2, 0, Math.PI * 2); c.fill(); return; }
+      var prev = pts[0];
+      for (var i = 1; i < pts.length; i++) {
+        var cur = pts[i], end = i < pts.length - 1 ? { x: (cur.x + pts[i + 1].x) / 2, y: (cur.y + pts[i + 1].y) / 2 } : cur;
+        c.beginPath(); c.lineWidth = strokeWidth(st, (prev.p + cur.p) / 2) * s; c.moveTo(X(prev), Y(prev));
+        if (i < pts.length - 1) c.quadraticCurveTo(X(cur), Y(cur), X(end), Y(end)); else c.lineTo(X(end), Y(end));
+        c.stroke(); prev = { x: end.x, y: end.y, p: cur.p };
+      }
+    });
+  }
+  function drawSignPad() {
+    sctx.setTransform(1, 0, 0, 1, 0, 0); sctx.clearRect(0, 0, signCanvas.width, signCanvas.height);
+    drawStrokesTo(sctx, sp.strokes, signCanvas.width / 1000, 0, 0);
+  }
+  signCanvas.addEventListener('pointerdown', function (e) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault(); try { signCanvas.setPointerCapture(e.pointerId); } catch (er) {}
+    var pt = signPt(e);
+    sp.cur = { color: radioVal('signColor') || '#1f2933', width: Number(radioVal('signWidth')) * 1.6 || 5, pts: [pt], vp: 0.6, id: e.pointerId };
+    sp.strokes.push(sp.cur); $('signHint').hidden = true; $('signSave').disabled = false; drawSignPad();
+  });
+  signCanvas.addEventListener('pointermove', function (e) {
+    if (!sp.cur || sp.cur.id !== e.pointerId) return;
+    var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e]; if (!evs.length) evs = [e];
+    evs.forEach(function (ev) {
+      var pt = signPt(ev), c = sp.cur, last = c.pts[c.pts.length - 1], k = pt.pen ? 0.85 : 0.5;
+      var q = { x: last.x + (pt.x - last.x) * k, y: last.y + (pt.y - last.y) * k, p: pt.p };
+      if (!pt.pen) { // 筆圧のない入力は、速さで太さを変える
+        var prev = c.lastRaw || c.pts[0], dt = pt.t - (prev.t || 0);
+        if (dt > 0 && dt < 200) { var v = Math.hypot(pt.x - prev.x, pt.y - prev.y) / dt; c.vp = c.vp * 0.7 + (0.85 - 0.6 * Math.min(1, v / 1.8)) * 0.3; }
+        q.p = c.vp;
+      }
+      c.lastRaw = pt;
+      if (Math.hypot(q.x - last.x, q.y - last.y) < 0.8) return;
+      c.pts.push(q);
+    });
+    drawSignPad();
+  });
+  function endSignStroke(e) {
+    if (!sp.cur || sp.cur.id !== e.pointerId) return;
+    var c = sp.cur, r = c.lastRaw, last = c.pts[c.pts.length - 1];
+    if (r && Math.hypot(r.x - last.x, r.y - last.y) >= 0.8) c.pts.push({ x: r.x, y: r.y, p: r.p });
+    sp.cur = null; drawSignPad();
+  }
+  signCanvas.addEventListener('pointerup', endSignStroke);
+  signCanvas.addEventListener('pointercancel', endSignStroke);
+  $('signUndo').onclick = function () { sp.strokes.pop(); $('signSave').disabled = !sp.strokes.length; $('signHint').hidden = !!sp.strokes.length; drawSignPad(); };
+  $('signClear').onclick = function () { sp.strokes = []; $('signSave').disabled = true; $('signHint').hidden = false; drawSignPad(); };
+  $('signCancel').onclick = closeSignPad;
+  window.addEventListener('resize', function () { if (!$('signModal').hidden) { sizeSignCanvas(); drawSignPad(); } });
+  // 書いた線だけを切り出して、透明な背景の画像にする
+  function signToImage() {
+    var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    sp.strokes.forEach(function (st) { var m = st.width * 1.5; st.pts.forEach(function (q) { x0 = Math.min(x0, q.x - m); y0 = Math.min(y0, q.y - m); x1 = Math.max(x1, q.x + m); y1 = Math.max(y1, q.y + m); }); });
+    var pad = 8; x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+    var sc = Math.min(3, 1400 / Math.max(1, x1 - x0)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round((x1 - x0) * sc)); c.height = Math.max(1, Math.round((y1 - y0) * sc));
+    drawStrokesTo(c.getContext('2d'), sp.strokes, sc, -x0 * sc, -y0 * sc);
+    return { data: c.toDataURL('image/png'), w: c.width, h: c.height };
+  }
+  function addSign(img) {
+    var list = loadSigns(), id = nid('sg');
+    list.unshift({ id: id, data: img.data, w: img.w, h: img.h });
+    if (list.length > 8) list.length = 8;
+    signMem = list; saveSigns(); signPick = id;
+    var at = sp.pendingPt; closeSignPad();
+    if (S.tool !== 'sign') setTool('sign'); else renderProps();
+    var pg = curPage();
+    if (pg && at) placeSign(pg, at);
+    else toast('署名を保存しました。置きたい所を' + (isCoarse() ? 'タップ' : 'クリック') + 'します');
+  }
+  $('signSave').onclick = function () { if (sp.strokes.length) addSign(signToImage()); };
+  // 紙に書いた署名や印影の写真から作る（白い所を透明にして、余白を切る）
+  $('signFromImg').onclick = function () { $('signImgInput').value = ''; $('signImgInput').click(); };
+  $('signImgInput').addEventListener('change', function () {
+    var f = this.files && this.files[0]; if (!f) return;
+    if (!isImage(f) || f.size > 15 * 1024 * 1024) { toast('画像のファイル（15MBまで）を選んでください', true); return; }
+    var r = new FileReader();
+    r.onload = function () {
+      loadImg(r.result).then(function (im) {
+        var s0 = Math.min(1, 1400 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(im.naturalWidth * s0)); c.height = Math.max(1, Math.round(im.naturalHeight * s0));
+        var x = c.getContext('2d'); x.drawImage(im, 0, 0, c.width, c.height);
+        var d = x.getImageData(0, 0, c.width, c.height), px = d.data, X0 = c.width, Y0 = c.height, X1 = -1, Y1 = -1;
+        for (var i = 0; i < px.length; i += 4) {
+          var lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+          var a = lum > 215 ? 0 : lum < 150 ? 255 : Math.round((215 - lum) / 65 * 255); // 白い所を透明に
+          px[i + 3] = Math.min(px[i + 3], a);
+          if (px[i + 3] > 40) { var k = i / 4, xx = k % c.width, yy = (k - xx) / c.width; if (xx < X0) X0 = xx; if (xx > X1) X1 = xx; if (yy < Y0) Y0 = yy; if (yy > Y1) Y1 = yy; }
+        }
+        if (X1 < 0) { toast('署名が見つかりませんでした。白い紙に濃く書いたものを写してください', true); return; }
+        x.putImageData(d, 0, 0);
+        var m = 6, o = document.createElement('canvas');
+        o.width = X1 - X0 + 1 + m * 2; o.height = Y1 - Y0 + 1 + m * 2;
+        o.getContext('2d').drawImage(c, X0, Y0, X1 - X0 + 1, Y1 - Y0 + 1, m, m, X1 - X0 + 1, Y1 - Y0 + 1);
+        addSign({ data: o.toDataURL('image/png'), w: o.width, h: o.height });
+      }, function () { toast('画像を読み込めませんでした', true); });
+    };
+    r.readAsDataURL(f);
+  });
+
+  // 指で使う端末では「クリック」を「タップ」にし、キーボードの説明を省く
+  function isCoarse() { return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); }
+  function helpText(t) {
+    if (!t || !isCoarse()) return t;
+    if (t === HELP.select) t += '何もない所を指でなぞると、ページが動きます。';
+    return t.replace(/クリック/g, 'タップ').replace(/ドラッグで動かします/g, '指でなぞって動かします').replace(/ドラッグして/g, '指でなぞって').replace(/ドラッグで/g, '指でなぞって').replace(/ドラッグ/g, 'なぞる操作').split('。').filter(function (x) { return !/(Shift|Ctrl|Enter|Delete|Alt|キー)/.test(x); }).join('。');
+  }
+  function phraseHtml() {
+    var h = '<div class="grp"><div class="lbl">よく使う文字（押してから、入れたい所をタップ）</div><div class="chips">';
+    dateWords().forEach(function (w) { h += '<span class="chipw' + (phraseOn === w ? ' is-on' : '') + '"><button type="button" class="chip" data-phrase="' + escAttr(w) + '">' + escAttr(w) + '</button></span>'; });
+    loadPhrases().forEach(function (w, i) {
+      h += '<span class="chipw' + (phraseOn === w ? ' is-on' : '') + '"><button type="button" class="chip" data-phrase="' + escAttr(w) + '" title="' + escAttr(w) + '">' + escAttr(w) + '</button><button type="button" class="chip-x" data-phrase-del="' + i + '" aria-label="「' + escAttr(w) + '」を消す">×</button></span>';
+    });
+    h += '</div><div class="phrase-add"><input type="text" id="phraseNew" maxlength="80" placeholder="例：所属、名前、電話番号" aria-label="覚える文字"><button type="button" data-act="phraseAdd">覚える</button></div>' +
+      '<div class="note">覚えた文字は、この端末のこのブラウザにだけ残ります。共用のPCでは、×で消してから閉じてください。</div></div>';
+    return h;
+  }
+  function placePhrase(pg, p, text) {
+    var a = newTextAnn(pg, p);
+    a.text = text;
+    pushUndo(); addAnn(pg, a); afterChange();
+    phraseOn = null; renderProps();
+    toast('「' + (text.length > 16 ? text.slice(0, 16) + '…' : text) + '」を入れました（動かすときは「選ぶ」で）');
+  }
+  // 字体は、見本を並べて見比べながら選ぶ（このPDFの中の字体と、この端末の字体）
+  function fontRow(kind, st, withAuto) {
+    var cur = st.font || 'ui', a = findAnn(S.selAnn);
+    var sample = String((a && a.text) || '').replace(/\s+/g, ' ').trim().slice(0, 14) || 'あいう 永 ABC 123';
+    var item = function (k, d, note) {
+      return '<button type="button" class="fl-i' + (k === cur ? ' is-on' : '') + '" data-fontpick="' + escAttr(k) + '" aria-pressed="' + (k === cur) + '">' +
+        '<span class="fl-s" style="font-family:' + escAttr(d.css + (d.serif ? ', serif' : ', sans-serif')) + '">' + escAttr(sample) + '</span>' +
+        '<span class="fl-n">' + escAttr(d.name.replace('元の字体：', '')) + (note ? '　' + note : '') + '</span></button>';
+    };
+    var h = '<div class="grp"><div class="lbl"><span>字体</span><span class="muted">見本を見て選べます</span></div><div class="fontlist" role="group" aria-label="字体">';
+    if (withAuto) h += '<button type="button" class="fl-i fl-auto' + (cur === 'auto' ? ' is-on' : '') + '" data-fontpick="auto" aria-pressed="' + (cur === 'auto') + '"><span class="fl-s">元の文字に合わせる</span><span class="fl-n">近くの文字の字体・大きさ・色を読み取る（おすすめ）</span></button>';
+    var pf = pageFonts(curPage());
+    if (isPdfFont(cur) && pf.indexOf(cur) < 0 && PDF_FONTS[cur]) pf.unshift(cur);
+    if (pf.length) {
+      h += '<div class="fl-h">このPDFに入っている字体（同じ形で書けます）</div>';
+      pf.forEach(function (k) { var miss = missingChars(k, sample); h += item(k, PDF_FONTS[k], miss ? '「' + miss.slice(0, 6) + '」は入っていない字' : ''); });
+    }
+    h += '<div class="fl-h">この端末の字体</div>';
+    FONT_DEFS.forEach(function (d) {
+      if (!fontAvail[d.k] && d.k !== cur) return;
+      if (d.k === 'ui' && (kind === 'retext')) return;
+      h += item(d.k, d, fontAvail[d.k] ? '' : '（この端末にありません）');
+    });
+    return h + '</div></div>';
+  }
+  // 選んだ文字が元の字体にない字を含むとき、その字は何で書いているかを知らせる
+  function missingNoteHtml(a) {
+    if (!a || !isPdfFont(a.font) || !PDF_FONTS[a.font]) return '';
+    var miss = missingChars(a.font, a.text);
+    if (!miss) return '<div class="grp"><div class="note">PDFの中の字体そのもので書いています。</div></div>';
+    return '<div class="grp"><div class="note">「' + escAttr(miss.slice(0, 12)) + (miss.length > 12 ? '…' : '') + '」は元の字体に入っていない字のため、' + escAttr(fontDef(PDF_FONTS[a.font].fallback).name) + 'で書いています。形が少し違って見えるときは、下の一覧で字体を選び直せます。</div></div>';
+  }
+  function matchInfoHtml() {
+    if (STYLE.text.font !== 'auto') return '';
+    if (!lastMatch) return '<div class="grp"><div class="note">文字に近づけると、読み取った字体と大きさを青い枠で示します。</div></div>';
+    if (lastMatch.none) return '<div class="grp"><div class="note">近くに文字の情報がなかったので、下の設定で書きます。</div></div>';
+    var f = lastMatch.font, msg = '読み取った字体：' + fontLabel(lastMatch);
+    if (f.swapped) msg += '<br>元の「' + escAttr(fontDef(f.wanted).name) + '」がこの端末にないため、近い字体で書きます。';
+    else if (f.guessed) msg += '<br>字体名から判断できなかったため、形の近い字体を選びました。';
+    return '<div class="grp"><div class="note">' + msg + '</div></div>';
+  }
+  function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function rangeRow(label, prop, v, min, max, step, unit) {
+    return '<div class="grp"><div class="lbl"><span>' + label + '</span><span data-out="' + prop + '" data-unit="' + (unit || '') + '">' + v + (unit || '') + '</span></div><input type="range" data-prop="' + prop + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + v + '"></div>';
+  }
+  function segRow(label, prop, opts, v) {
+    var name = 'seg_' + prop, h = '<div class="grp"><div class="lbl">' + label + '</div><div class="seg">';
+    opts.forEach(function (o, i) { var id = name + i; h += '<input type="radio" name="' + name + '" id="' + id + '" data-prop="' + prop + '" value="' + o[0] + '"' + (o[0] === v ? ' checked' : '') + '><label for="' + id + '">' + o[1] + '</label>'; });
+    return h + '</div></div>';
+  }
+
+  var propUndoPushed = false;
+  function setProp(prop, val, live) {
+    var a = findAnn(S.selAnn);
+    if (prop === 'dark') val = val / 100;
+    if (prop === 'dash' || prop === 'bold') val = val === 'true';
+    if (prop === 'font' && val === 'auto' && findAnn(S.selAnn)) return;
+    if (prop === 'shape' && S.tool === 'stamp' && !findAnn(S.selAnn) && val !== 'rect' && STAMPS.indexOf(STYLE.stamp.text) >= 0) STYLE.stamp.text = '';
+    if (prop === 'shape' && S.tool === 'stamp' && !findAnn(S.selAnn) && val === 'rect' && !String(STYLE.stamp.text || '').trim()) STYLE.stamp.text = STAMPS[0];
+    if (prop === 'width' || prop === 'size') val = Number(val);
+    if (a) {
+      if (!propUndoPushed) { pushUndo(); propUndoPushed = true; }
+      a[prop] = val;
+      if (prop === 'font' && isPdfFont(val)) a.bold = false; // PDFの字体は太さも元のまま
+      if (prop === 'dark') curPage().ann.forEach(function (x) { if (x.t === 'spot') x.dark = val; });
+      if (STYLE[a.t] && !(a.t === 'text' && prop === 'font')) STYLE[a.t][prop] = val;
+      if (!live) { propUndoPushed = false; thumbDirty(S.cur); }
+      drawAnnLayer();
+    } else if (STYLE[S.tool]) STYLE[S.tool][prop] = val;
+    saveStyle();
+    if (!live) renderProps();
+  }
+  $('props').addEventListener('input', function (e) {
+    var t = e.target;
+    if (t.dataset.field) { setProp(t.dataset.field, t.value.slice(0, 30) || (t.dataset.field === 'text' ? ' ' : ''), true); return; }
+    if (t.type === 'range') { var o = $('props').querySelector('[data-out="' + t.dataset.prop + '"]'); if (o) o.textContent = t.value + (o.dataset.unit || ''); setProp(t.dataset.prop, t.value, true); }
+    if (t.type === 'color') setProp('color', t.value, true);
+  });
+  $('props').addEventListener('change', function (e) {
+    var t = e.target;
+    if (t.dataset.field) { propUndoPushed = false; thumbDirty(S.cur); renderProps(); return; }
+    if (t.tagName === 'SELECT' && t.dataset.prop) { setProp(t.dataset.prop, t.value, false); return; }
+    if (t.type === 'range' || t.type === 'color') { propUndoPushed = false; thumbDirty(S.cur); renderProps(); return; }
+    if (t.type === 'radio') setProp(t.dataset.prop, t.value, false);
+  });
+  $('props').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    var pg = curPage(), a = findAnn(S.selAnn);
+    if (b.parentNode.dataset.prop === 'color') { setProp('color', b.dataset.v, false); return; }
+    if (b.dataset.stamp) { setProp('text', b.dataset.stamp, false); return; }
+    if (b.dataset.fontpick) { setProp('font', b.dataset.fontpick, false); return; }
+    if (b.dataset.sign) { signPick = b.dataset.sign; renderProps(); if (isSmall()) closeSheets(); toast('置きたい所を' + (isCoarse() ? 'タップ' : 'クリック') + 'します'); return; }
+    if (b.dataset.signDel) { delSign(b); return; }
+    if (b.dataset.act === 'signNew') { openSignPad(); return; }
+    if (b.dataset.phrase != null) {
+      commitEditor();
+      phraseOn = phraseOn === b.dataset.phrase ? null : b.dataset.phrase;
+      renderProps();
+      if (phraseOn) { closeSheets(); toast('入れたい所をタップ（クリック）してください'); }
+      return;
+    }
+    if (b.dataset.phraseDel != null) {
+      var pl = loadPhrases(), di = Number(b.dataset.phraseDel);
+      if (pl[di] === phraseOn) phraseOn = null;
+      pl.splice(di, 1); savePhrases(pl); renderProps(); return;
+    }
+    var act = b.dataset.act;
+    if (act === 'phraseAdd') {
+      var inp = $('phraseNew'), v = inp ? inp.value.replace(/\s+$/, '').replace(/^\s+/, '').slice(0, 80) : '';
+      if (!v) { toast('覚える文字を入れてください', true); if (inp) inp.focus(); return; }
+      var list = loadPhrases().filter(function (x) { return x !== v; }); list.unshift(v); savePhrases(list);
+      renderProps(); toast('「' + v + '」を覚えました'); return;
+    }
+    if (act === 'del' && a) { pushUndo(); removeAnn(a.id); }
+    else if (act === 'edit' && a) openEditor(a, false);
+    else if (act === 'front' && a && pg) { pushUndo(); pg.ann = pg.ann.filter(function (x) { return x !== a; }).concat([a]); afterChange(); }
+    else if (act === 'renum' && pg) { pushUndo(); var n = 1; pg.ann.forEach(function (x) { if (x.t === 'pin') x.n = n++; }); afterChange(); toast('番号を1から振り直しました'); }
+    else if (act === 'clearPage' && pg) { pushUndo(); pg.ann = []; S.selAnn = null; afterChange(); renderThumbs(); }
+    else if (act === 'copyAll' && a && pg) copyToAllPages(pg, a);
+    else if (act === 'restoreText' && a) { pushUndo(); a.text = a.orig; afterChange(); }
+    else if (act === 'copyText' && pg) copyPageText(pg);
+  });
+
+  // 設定を覚える（字体・色・大きさなど。スタンプの文字や名前は覚えない）
+  var STYLE_KEY = 'pdfkoubou.style.v1', saveT = null;
+  function saveStyle() {
+    clearTimeout(saveT);
+    saveT = setTimeout(function () {
+      try {
+        var o = {};
+        Object.keys(STYLE).forEach(function (k) { o[k] = {}; Object.keys(STYLE[k]).forEach(function (p) { if (!/^(text|top|date)$/.test(p) && !(p === 'font' && isPdfFont(STYLE[k][p]))) o[k][p] = STYLE[k][p]; }); });
+        localStorage.setItem(STYLE_KEY, JSON.stringify(o));
+      } catch (e) {}
+    }, 300);
+  }
+  (function loadStyle() {
+    try {
+      var o = JSON.parse(localStorage.getItem(STYLE_KEY) || 'null');
+      if (!o) return;
+      Object.keys(o).forEach(function (k) {
+        if (!STYLE[k]) return;
+        Object.keys(o[k]).forEach(function (p) { if (p in STYLE[k] && typeof o[k][p] === typeof STYLE[k][p]) STYLE[k][p] = o[k][p]; });
+      });
+      if (STYLE.stamp.shape !== 'rect') STYLE.stamp.text = '';
+    } catch (e) {}
+  })();
+
+  function pageText(pg) {
+    var g = textGeo(pg); if (!g) return '';
+    var lines = [];
+    g.segs.filter(function (x) { return !x.vertical; }).forEach(function (sg) {
+      var L = sg.line, last = lines[lines.length - 1];
+      if (last && last.line === L) last.parts.push(sg.str); else lines.push({ line: L, parts: [sg.str] });
+    });
+    var out = lines.map(function (l) { return l.parts.join('　'); });
+    g.segs.filter(function (x) { return x.vertical; }).forEach(function (sg) { out.push(sg.str); });
+    return out.join('\n');
+  }
+  function copyText(txt) {
+    function fallback() {
+      var ta = el('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+      var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+      ta.remove(); return ok;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(txt).then(function () { return true; }, function () { return fallback(); });
+    return Promise.resolve(fallback());
+  }
+  function copyPageText(pg) {
+    loadText(pg).then(function () {
+      var t = pageText(pg);
+      if (!t.trim()) { toast('このページには文字の情報がありません（スキャンした紙など）', true); return; }
+      copyText(t).then(function (ok) { toast(ok ? 'このページの文字をコピーしました（' + t.length + '字）' : 'コピーできませんでした', !ok); });
+    });
+  }
+
+  function copyToAllPages(pg, a) {
+    pushUndo();
+    var d = dispSize(pg), n = 0;
+    S.pages.forEach(function (p) {
+      if (p.uid === pg.uid) return;
+      var e = dispSize(p), c = clone(a);
+      c.id = nid('a');
+      if (a.t === 'image') imgCache[c.id] = imgCache[a.id];
+      // ページの大きさが違っても、同じ割合の位置に置く
+      var sx = e[0] / d[0], sy = e[1] / d[1];
+      if (c.w !== undefined) { c.x *= sx; c.y *= sy; c.w *= sx; c.h *= sy; } else { c.x *= sx; c.y *= sy; }
+      p.ann.push(c); delete thumbCache[p.uid]; n++;
+    });
+    renderThumbs(); renderProps();
+    toast(n + 'ページに写しました');
+  }
+
+  /* ---------- ページの移動と拡大 ---------- */
+  function step(k) { var i = pageIndex(S.cur) + k; if (i < 0 || i >= S.pages.length) return; S.sel = {}; S.sel[S.pages[i].uid] = true; goTo(S.pages[i].uid); markThumbs(); }
+  $('btnPrev').onclick = function () { step(-1); };
+  $('btnNext').onclick = function () { step(1); };
+  function zoomBy(f) { S.fit = 'free'; S.zoom = Math.max(0.15, Math.min(6, S.zoom * f)); showPage(); }
+  $('btnZoomIn').onclick = function () { zoomBy(1.2); };
+  $('btnZoomOut').onclick = function () { zoomBy(1 / 1.2); };
+  $('btnFitW').onclick = function () { S.fit = 'width'; showPage(); };
+  $('btnFitP').onclick = function () { S.fit = 'page'; showPage(); };
+  // 右の設定を隠す・出す（PC）。この端末に覚えておく
+  var LAYOUT_KEY = 'pdfkoubou.layout.v1';
+  function setPropsOff(off, keep) {
+    app.classList.toggle('props-off', !!off);
+    app.classList.remove('props-peek');
+    $('btnProps').classList.toggle('is-on', !!off);
+    $('btnProps').setAttribute('aria-pressed', off ? 'true' : 'false');
+    $('btnPropsT').textContent = off ? '設定を出す' : '設定を隠す';
+    $('btnProps').title = off ? '右に設定を出す' : '右の設定を隠して、ページを広く見る';
+    if (!keep) { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify({ propsOff: !!off })); } catch (e) {} }
+    if (S.fit !== 'free' && curPage()) showPage();
+  }
+  $('btnProps').onclick = function () { setPropsOff(!app.classList.contains('props-off')); };
+  try { var lay0 = JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null'); if (lay0 && lay0.propsOff) setPropsOff(true, true); } catch (e) {}
+  viewport.addEventListener('wheel', function (e) { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1); } }, { passive: false });
+  // 画面の大きさが変わったら描き直す。ただし文字を入れている間は描き直さない
+  // （スマホやタブレットでは、キーボードが出ると画面の高さが変わる。描き直すと書いている途中の文字が消えていた）
+  var resizeT, resizePending = false;
+  function onResizeDone() {
+    if (editor) { resizePending = true; try { editor.ta.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {} return; }
+    resizePending = false;
+    if (S.fit !== 'free') showPage();
+  }
+  window.addEventListener('resize', function () { clearTimeout(resizeT); resizeT = setTimeout(onResizeDone, 150); });
+  function afterEditorClosed() { if (resizePending) { clearTimeout(resizeT); resizeT = setTimeout(onResizeDone, 50); } }
+
+  function refreshAll() { renderFiles(); renderThumbs(); showPage(); updateUndoBtns(); }
+
+  /* ---------- ボタン・キー・貼り付け・ドロップ ---------- */
+  $('btnOpen').onclick = $('btnOpen2').onclick = function () { pendingIntent = null; $('fileInput').value = ''; $('fileInput').click(); };
+
+  /* ---------- 何をしますか（はじめの画面）：作業から始める ---------- */
+  var pendingIntent = null;
+  $('intents').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-intent]'); if (!b) return;
+    pendingIntent = b.dataset.intent; $('fileInput').value = ''; $('fileInput').click();
+  });
+  function applyIntent() {
+    var it = pendingIntent; pendingIntent = null; if (!it) return;
+    var where = isSmall() ? '下の「設定」' : '右の設定';
+    if (it === 'fill') { setTool('text'); toast('記入したい所をタップ（クリック）します。日付やよく使う文字は' + where + 'から、✓は「チェック」で入れられます'); }
+    else if (it === 'merge') toast('ほかのファイルは「開く・追加」で足せます。順番を直したら「書き出す」で1つのPDFにします');
+    else if (it === 'split') { openExport(); $('exSplitEach').checked = true; updateExportInfo(); }
+    else if (it === 'pages') { if (isSmall()) openSheet('side'); toast('ページを選んで、回す・前へ・後ろへ・削除ができます'); }
+    else if (it === 'mask') { setTool('mask'); toast('隠したい所をなぞります。電話番号などは「探す」でまとめて隠せます'); }
+    else if (it === 'light') { openExport(); $('exRaster').checked = true; $('exQuality').value = 'light'; updateExportInfo(); }
+  }
+
+  /* ---------- スマホ：下から出す一覧と設定 ---------- */
+  function isSmall() { return window.matchMedia ? window.matchMedia('(max-width: 820px)').matches : window.innerWidth <= 820; }
+  function sheetOpen() { return app.classList.contains('sheet-side') || app.classList.contains('sheet-props'); }
+  function openSheet(w) {
+    app.classList.toggle('sheet-side', w === 'side'); app.classList.toggle('sheet-props', w === 'props');
+    $('mPages').setAttribute('aria-pressed', w === 'side' ? 'true' : 'false'); $('mProps').setAttribute('aria-pressed', w === 'props' ? 'true' : 'false');
+  }
+  function closeSheets() { if (sheetOpen()) openSheet(null); }
+  // 画面全体は動かさない（ページの中だけを動かす）。何かのはずみで画面全体がずれたら戻す
+  function unshift() { var se = document.scrollingElement; if (se && (se.scrollTop || se.scrollLeft)) se.scrollTop = se.scrollLeft = 0; if (app.scrollTop || app.scrollLeft) app.scrollTop = app.scrollLeft = 0; }
+  window.addEventListener('scroll', unshift, { passive: true }); app.addEventListener('scroll', unshift, { passive: true });
+  $('mPages').onclick = function () { commitEditor(); openSheet(app.classList.contains('sheet-side') ? null : 'side'); };
+  $('mProps').onclick = function () { commitEditor(); openSheet(app.classList.contains('sheet-props') ? null : 'props'); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-close]'), function (b) { b.onclick = closeSheets; });
+  $('btnMulti').onclick = function () { multiSel = !multiSel; this.setAttribute('aria-pressed', multiSel ? 'true' : 'false'); this.classList.toggle('is-on', multiSel); };
+  $('props').addEventListener('keydown', function (e) {
+    if (e.target.id === 'phraseNew' && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); var b = $('props').querySelector('[data-act="phraseAdd"]'); if (b) b.click(); }
+  });
+
+  /* ページを1つ前・後ろへ（指では並べ替えのドラッグがしにくいため） */
+  function movePages(dir) {
+    var uids = targetUids(); if (!uids.length) return;
+    var idx = uids.map(pageIndex).sort(function (a, b) { return a - b; });
+    if (dir < 0 && idx[0] === 0) { toast('いちばん前のページです'); return; }
+    if (dir > 0 && idx[idx.length - 1] === S.pages.length - 1) { toast('いちばん後ろのページです'); return; }
+    commitEditor(); pushUndo();
+    var set = {}, i, t; uids.forEach(function (u) { set[u] = 1; });
+    if (dir < 0) { for (i = 1; i < S.pages.length; i++) if (set[S.pages[i].uid] && !set[S.pages[i - 1].uid]) { t = S.pages[i]; S.pages[i] = S.pages[i - 1]; S.pages[i - 1] = t; } }
+    else { for (i = S.pages.length - 2; i >= 0; i--) if (set[S.pages[i].uid] && !set[S.pages[i + 1].uid]) { t = S.pages[i]; S.pages[i] = S.pages[i + 1]; S.pages[i + 1] = t; } }
+    refreshAll();
+  }
+  $('opUp').onclick = function () { movePages(-1); };
+  $('opDown').onclick = function () { movePages(1); };
+
+  // 書き出していない変更があるときは、閉じる前に確かめる
+  window.addEventListener('beforeunload', function (e) { if (S.dirty && S.pages.length) { e.preventDefault(); e.returnValue = ''; } });
+  $('fileInput').addEventListener('change', function () { var fs = Array.prototype.slice.call(this.files || []); this.value = ''; openFiles(fs); }); // 同じファイルをもう一度選んでも開けるように
+  $('btnUndo').onclick = doUndo; $('btnRedo').onclick = doRedo;
+  $('btnSelAll').onclick = function () { S.sel = {}; S.pages.forEach(function (p) { S.sel[p.uid] = true; }); markThumbs(); };
+  $('opRotL').onclick = function () { rotatePages(-90); };
+  $('opRotR').onclick = function () { rotatePages(90); };
+  $('opDel').onclick = deletePages;
+  $('opDup').onclick = duplicatePages;
+  $('opBlank').onclick = insertBlank;
+  $('btnExport').onclick = openExport;
+
+  function isTyping(e) { var t = e.target; return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable); }
+  document.addEventListener('keydown', function (e) {
+    if (!$('pwModal').hidden || !$('busyModal').hidden) return;
+    if (!$('exportModal').hidden) { if (e.key === 'Escape') closeExport(); return; }
+    if (!$('signModal').hidden) { if (e.key === 'Escape') closeSignPad(); else if (e.key === 'Enter' && sp.strokes.length) { e.preventDefault(); $('signSave').click(); } return; }
+    var mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+    if (mod && k === 's') { e.preventDefault(); if (S.pages.length) openExport(); return; }
+    if (mod && k === 'f') { e.preventDefault(); openFind(); return; }
+    if (isTyping(e)) return;
+    if (mod && k === 'z') { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); return; }
+    if (mod && k === 'y') { e.preventDefault(); doRedo(); return; }
+    if (mod && k === 'a' && document.activeElement && thumbsEl.contains(document.activeElement)) { e.preventDefault(); $('btnSelAll').click(); return; }
+    if (mod || e.altKey) return;
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      // 注記を選んでいれば注記を消す。ページ一覧を最後に触っていれば、選んだページを消す（戻す で戻せる）
+      if (S.selAnn) { pushUndo(); removeAnn(S.selAnn); } else if (lastArea === 'pages' || (document.activeElement && document.activeElement.closest && document.activeElement.closest('.side'))) deletePages();
+      else if (S.pages.length) toast('ページを消すときは、左の一覧でページを選んでから Delete を押すか、「削除」を押してください');
+      return;
+    }
+    if (e.key === 'Escape') { if (!$('findBar').hidden) { closeFind(); return; } if (S.tool !== 'select') setTool('select'); else { S.selAnn = null; drawAnnLayer(); renderProps(); } return; }
+    if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); step(-1); return; }
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); step(1); return; }
+    for (var i = 0; i < TOOLS.length; i++) if (TOOLS[i].key === k) { setTool(TOOLS[i].id); return; }
+  });
+
+  document.addEventListener('paste', function (e) {
+    if (isTyping(e)) return;
+    var items = (e.clipboardData && e.clipboardData.items) || [], files = [];
+    for (var i = 0; i < items.length; i++) if (items[i].kind === 'file') { var f = items[i].getAsFile(); if (f) files.push(f); }
+    if (!files.length) return;
+    e.preventDefault();
+    var named = files.map(function (f, i) {
+      if (f.name && f.name !== 'image.png') return f;
+      try { return new File([f], 'スクショ_' + new Date().toLocaleTimeString('ja-JP').replace(/:/g, '') + (i ? '_' + i : '') + '.png', { type: f.type || 'image/png' }); } catch (x) { return f; }
+    });
+    openFiles(named, S.cur);
+  });
+
+  ['dragenter', 'dragover'].forEach(function (ev) {
+    document.addEventListener(ev, function (e) {
+      if (dragUids) return;
+      if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0) { e.preventDefault(); app.classList.add('drop-over'); }
+    });
+  });
+  document.addEventListener('dragleave', function (e) { if (!e.relatedTarget) app.classList.remove('drop-over'); });
+  document.addEventListener('drop', function (e) {
+    app.classList.remove('drop-over');
+    if (dragUids) return;
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); openFiles(e.dataTransfer.files); }
+  });
+
+  /* ---------- 文字を探す（見つけた所にマーカー・黒塗り） ---------- */
+  var find = { hits: [], i: -1, running: false };
+  var PRESETS = {
+    tel: { name: '電話番号', re: /0\d{1,4}[-(]\d{1,4}[-)]\d{3,4}/g },
+    mail: { name: 'メールアドレス', re: /[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+/g },
+    zip: { name: '郵便番号', re: /〒?\d{3}-\d{4}(?!\d)/g }
+  };
+  function normChar(c) {
+    var n = c.normalize ? c.normalize('NFKC') : c;
+    if (n.length !== 1) n = c;
+    n = n.toLowerCase();
+    if (/[ー－‐−–—―]/.test(n)) n = '-';
+    return n;
+  }
+  function lineUnits(pg) {
+    var g = textGeo(pg); if (!g) return [];
+    var units = [], cur = null;
+    g.segs.forEach(function (sg) {
+      if (!sg.vertical && cur && cur.line === sg.line) { cur.chars.push({ c: ' ', gap: true }); cur.chars = cur.chars.concat(sg.chars); return; }
+      cur = { line: sg.vertical ? null : sg.line, chars: sg.chars.slice() };
+      units.push(cur);
+    });
+    return units;
+  }
+  function searchPage(pg, q, re) {
+    var out = [];
+    lineUnits(pg).forEach(function (u) {
+      var norm = '', map = [];
+      u.chars.forEach(function (ch) { if (ch.gap || /\s/.test(ch.c)) return; norm += normChar(ch.c); map.push(ch); });
+      function push(a, b) {
+        var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        for (var k = a; k < b; k++) { var c = map[k]; x0 = Math.min(x0, c.x0); y0 = Math.min(y0, c.y0); x1 = Math.max(x1, c.x1); y1 = Math.max(y1, c.y1); }
+        var pad = 0.8;
+        out.push({ uid: pg.uid, x: x0 - pad, y: y0 - pad, w: x1 - x0 + pad * 2, h: y1 - y0 + pad * 2, text: norm.slice(a, b) });
+      }
+      if (re) { re.lastIndex = 0; var m; while ((m = re.exec(norm)) && out.length < 5000) { if (!m[0].length) { re.lastIndex++; continue; } push(m.index, m.index + m[0].length); } }
+      else if (q) { var i = norm.indexOf(q); while (i >= 0 && out.length < 5000) { push(i, i + q.length); i = norm.indexOf(q, i + q.length); } }
+    });
+    return out;
+  }
+  function openFind() {
+    if (!S.pages.length) return;
+    $('findBar').hidden = false; $('findInput').focus(); $('findInput').select();
+  }
+  function closeFind() { $('findBar').hidden = true; find.hits = []; find.i = -1; $('findInfo').textContent = ''; updateFindBtns(); drawAnnLayer(); }
+  function updateFindBtns() {
+    var n = find.hits.length;
+    ['findPrev', 'findNext', 'findMark', 'findMask'].forEach(function (id) { $(id).disabled = !n; });
+  }
+  function runFind() {
+    if (find.running) return;
+    var preset = $('findPreset').value, raw = $('findInput').value;
+    var q = Array.from(raw).filter(function (c) { return !/\s/.test(c); }).map(normChar).join('');
+    var re = preset ? new RegExp(PRESETS[preset].re.source, 'g') : null;
+    if (!re && !q) { $('findInfo').textContent = '探す言葉を入れてください'; return; }
+    find.running = true; find.hits = []; find.i = -1;
+    var pgs = S.pages.slice(), many = pgs.length > 40, noText = 0;
+    if (many) busy.show('文字を探しています', '');
+    var chain = libsReady;
+    pgs.forEach(function (pg, k) {
+      chain = chain.then(function () { return loadText(pg); }).then(function (d) {
+        if (!d || !d.items.length) noText++;
+        find.hits = find.hits.concat(searchPage(pg, q, re));
+        if (many && k % 10 === 0) { busy.step(k + 1, pgs.length, (k + 1) + ' / ' + pgs.length + 'ページ'); return nextFrame(); }
+      });
+    });
+    chain.then(function () {
+      find.running = false; busy.hide();
+      var pagesHit = {}; find.hits.forEach(function (h) { pagesHit[h.uid] = 1; });
+      var msg = find.hits.length ? find.hits.length + '件（' + Object.keys(pagesHit).length + 'ページ）' : '見つかりませんでした';
+      if (noText) msg += '　※文字の情報がないページ（白紙・スキャンなど）が' + noText + 'つあり、そこは探せません';
+      $('findInfo').textContent = msg;
+      updateFindBtns();
+      if (find.hits.length) gotoHit(0); else drawAnnLayer();
+    }, function (err) { find.running = false; busy.hide(); console.error(err); toast('探せませんでした', true); });
+  }
+  function gotoHit(i) {
+    if (!find.hits.length) return;
+    find.i = (i + find.hits.length) % find.hits.length;
+    var h = find.hits[find.i];
+    $('findInfo').textContent = $('findInfo').textContent.replace(/^\d+ \/ /, '');
+    $('findInfo').textContent = (find.i + 1) + ' / ' + $('findInfo').textContent;
+    if (S.cur !== h.uid) { S.sel = {}; S.sel[h.uid] = true; goTo(h.uid); markThumbs(); } else drawAnnLayer();
+    // 見つけた所が見えるようにする
+    var r = sheet.getBoundingClientRect(), v = viewport.getBoundingClientRect();
+    var ty = r.top + h.y * S.zoom - v.top, tx = r.left + h.x * S.zoom - v.left;
+    if (ty < 40 || ty > v.height - 60) viewport.scrollTop += ty - v.height / 3;
+    if (tx < 20 || tx > v.width - 60) viewport.scrollLeft += tx - v.width / 3;
+  }
+  function applyHits(kind) {
+    if (!find.hits.length) return;
+    pushUndo();
+    var touched = {};
+    find.hits.forEach(function (h) {
+      var pg = pageByUid(h.uid); if (!pg) return;
+      var a = kind === 'mask' ? { t: 'mask', kind: 'black' } : { t: 'marker', color: '#fbc02d' };
+      a.x = h.x; a.y = h.y; a.w = h.w; a.h = h.h; a.id = nid('a');
+      pg.ann.push(a); touched[pg.uid] = 1;
+    });
+    Object.keys(touched).forEach(function (u) { delete thumbCache[u]; });
+    var n = find.hits.length;
+    closeFind(); renderThumbs(); drawAnnLayer(); renderProps();
+    toast(kind === 'mask' ? n + 'か所を黒塗りにしました。書き出すと、そのページは画像になり、隠した文字は残りません。' : n + 'か所にマーカーを引きました');
+  }
+  function drawHits(ctx, pg, sc) {
+    if (!find.hits.length) return;
+    ctx.save(); ctx.setTransform(sc, 0, 0, sc, 0, 0);
+    find.hits.forEach(function (h, i) {
+      if (h.uid !== pg.uid) return;
+      ctx.fillStyle = 'rgba(255,193,7,.35)'; ctx.fillRect(h.x, h.y, h.w, h.h);
+      if (i === find.i) { ctx.strokeStyle = '#e8833a'; ctx.lineWidth = 2 / S.zoom; ctx.strokeRect(h.x - 1, h.y - 1, h.w + 2, h.h + 2); }
+    });
+    ctx.restore();
+  }
+  $('btnFind').onclick = openFind;
+  $('findGo').onclick = runFind;
+  $('findClose').onclick = closeFind;
+  $('findPrev').onclick = function () { gotoHit(find.i - 1); };
+  $('findNext').onclick = function () { gotoHit(find.i + 1); };
+  $('findMark').onclick = function () { applyHits('marker'); };
+  $('findMask').onclick = function () { applyHits('mask'); };
+  $('findPreset').onchange = function () { $('findInput').disabled = !!this.value; $('findInput').placeholder = this.value ? PRESETS[this.value].name + 'を探します' : '探す言葉（空白は気にしません）'; };
+  $('findInput').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (find.hits.length && !e.ctrlKey) gotoHit(find.i + (e.shiftKey ? -1 : 1)); else runFind(); }
+    if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
+    e.stopPropagation();
+  });
+  $('findInput').addEventListener('input', function () { if (find.hits.length) { find.hits = []; find.i = -1; $('findInfo').textContent = ''; updateFindBtns(); drawAnnLayer(); } });
+  updateFindBtns();
+
+  /* ---------- 白紙のページを探す ---------- */
+  function findBlankPages() {
+    if (!S.pages.length) return;
+    var pgs = S.pages.slice(), blanks = [];
+    busy.show('白紙を探しています', '');
+    var chain = libsReady;
+    pgs.forEach(function (pg, k) {
+      chain = chain.then(function () {
+        if (pg.ann.length) return;
+        return loadText(pg).then(function (d) {
+          if (d && d.items.length) return;
+          var c = document.createElement('canvas'), dd = dispSize(pg), sc = 160 / Math.max(dd[0], dd[1]);
+          return renderBase(pg, c, sc).then(function () {
+            var px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, ink = 0, n = px.length / 4;
+            for (var i = 0; i < px.length; i += 4) if (px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 < 200) ink++;
+            if (ink / n < 0.003) blanks.push(pg.uid);
+          });
+        });
+      }).then(function () { busy.step(k + 1, pgs.length, (k + 1) + ' / ' + pgs.length + 'ページ'); if (k % 8 === 0) return nextFrame(); });
+    });
+    chain.then(function () {
+      busy.hide();
+      if (!blanks.length) { toast('白紙のページは見つかりませんでした'); return; }
+      S.sel = {}; blanks.forEach(function (u) { S.sel[u] = true; });
+      goTo(blanks[0]); markThumbs();
+      toast('白紙と思われる' + blanks.length + 'ページを選びました。左の一覧で確かめてから「削除」を押してください。');
+    }, function (err) { busy.hide(); console.error(err); toast('白紙を探せませんでした', true); });
+  }
+  $('opFindBlank').onclick = findBlankPages;
+
+  /* ---------- 書き出し ---------- */
+  function radioVal(name) { var r = document.querySelector('input[name="' + name + '"]:checked'); return r ? r.value : ''; }
+  function openExport() {
+    if (!S.pages.length) return;
+    commitEditor();
+    var sel = selUids().length;
+    $('exRangeSelLbl').textContent = '選んだページ（' + sel + '）';
+    $('exRangeSel').disabled = !sel;
+    if (!sel) $('exRangeAll').checked = true;
+    if (!$('exName').value) {
+      var first = S.pages[0] && S.sources[S.pages[0].src];
+      $('exName').value = (first ? baseName(first.name) : 'PDF') + '_編集';
+    }
+    updateExportInfo();
+    $('exportModal').hidden = false;
+    setTimeout(function () { $('exName').focus(); }, 30);
+  }
+  function closeExport() { $('exportModal').hidden = true; }
+  function exportPages() { var r = radioVal('exRange'); return r === 'sel' ? S.pages.filter(function (p) { return S.sel[p.uid]; }) : S.pages.slice(); }
+  function updateExportInfo() {
+    var pgs = exportPages(), split = radioVal('exSplit'), fmt = radioVal('exFmt');
+    var srcCount = {}; pgs.forEach(function (p) { if (p.src) srcCount[p.src] = 1; });
+    $('exNupRow').hidden = fmt !== 'pdf';
+    $('exBmRow').hidden = fmt !== 'pdf' || Object.keys(srcCount).length < 2;
+    $('exRasterRow').hidden = fmt === 'txt';
+    $('exSplitNRow').hidden = split !== 'n';
+    $('exSplitRangeRow').hidden = split !== 'range';
+    var groups = groupPages(pgs, true);
+    var files = groups ? groups.length : 0;
+    $('exSummary').textContent = pgs.length + 'ページを' + (files > 1 ? files + '個のファイル（まとめてZIP）' : '1つのファイル') + 'にします。';
+    var burn = pgs.filter(hasBurn).length, enc = pgs.filter(function (p) { var s = S.sources[p.src]; return s && s.encrypted; }).length;
+    var msgs = [];
+    if (fmt === 'txt') msgs.push('文字の情報だけを書き出します。スキャンした紙など、文字の情報がないページは空になります。');
+    if (burn && !$('exRaster').checked && fmt === 'pdf') msgs.push('黒塗り・書き換えのある' + burn + 'ページは画像にして書き出します。隠した字・書き換える前の字は残りません（ほかの字は検索できます）。');
+    if (pgs.some(function (p) { return p.ann.some(function (a) { return a.t === 'retext'; }); }) && fmt === 'pdf' && !$('exRaster').checked) msgs.push('書き換えた所の元の文字は、見えなくなりますがファイルの中に残ります。');
+    if (enc && !$('exRaster').checked && fmt === 'pdf') msgs.push('パスワード付きのファイルのページ（' + enc + 'ページ）は画像にして書き出します。書き出したファイルにはパスワードがかかりません。');
+    if (groups === null) msgs.push('範囲の書き方を確かめてください（例：1-3, 4-10, 11）。');
+    $('exWarn').hidden = !msgs.length; $('exWarn').textContent = msgs.join(' ');
+    $('exGo').disabled = !groups || !pgs.length;
+  }
+  ['exRangeAll', 'exRangeSel', 'exSplitOne', 'exSplitEach', 'exSplitN', 'exSplitRange', 'exN', 'exRanges', 'exRaster', 'exFmtPdf', 'exFmtPng', 'exFmtJpg', 'exFmtTxt'].forEach(function (id) {
+    $(id).addEventListener('input', updateExportInfo); $(id).addEventListener('change', updateExportInfo);
+  });
+  $('exCancel').onclick = closeExport;
+  $('exportModal').addEventListener('click', function (e) { if (e.target === this) closeExport(); });
+
+  // ページを、書き出すファイルごとのまとまりに分ける。範囲の書き方が違えば null
+  function groupPages(pgs, quiet) {
+    var split = radioVal('exSplit'), g = [], i;
+    if (split === 'each') return pgs.map(function (p) { return [p]; });
+    if (split === 'n') {
+      var n = Math.max(1, Math.min(999, parseInt($('exN').value, 10) || 1));
+      for (i = 0; i < pgs.length; i += n) g.push(pgs.slice(i, i + n));
+      return g;
+    }
+    if (split === 'range') {
+      var txt = $('exRanges').value.replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/[－ー〜～]/g, '-').replace(/[、，]/g, ',');
+      var parts = txt.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+      if (!parts.length) return null;
+      for (i = 0; i < parts.length; i++) {
+        var m = /^(\d+)\s*(?:-\s*(\d+))?$/.exec(parts[i]); if (!m) return null;
+        var a = parseInt(m[1], 10), b = m[2] ? parseInt(m[2], 10) : a;
+        if (a < 1 || b < a || b > pgs.length) return null;
+        g.push(pgs.slice(a - 1, b));
+      }
+      return g;
+    }
+    return [pgs];
+  }
+
+  // 確認用ページ（claude.ai）では、ページの外へ保存するしくみを借りる
+  var previewDownloads = null;
+  function getPreviewDownloads() {
+    if (previewDownloads) return Promise.resolve(previewDownloads);
+    if (!(window.claude && window.claude.use)) return Promise.resolve(null);
+    return window.claude.use('downloads').then(function (d) { previewDownloads = d; return d; }, function () { return null; });
+  }
+  if (PREVIEW) setTimeout(getPreviewDownloads, 0);
+  function download(blob, filename) {
+    if (PREVIEW) return getPreviewDownloads().then(function (dl) {
+      if (!dl) { toast('この確認用ページでは保存できません。GAS版か1ファイル版で保存できます。', true); return false; }
+      return dl.save({ filename: filename, data: blob }).then(function () { return true; }, function (err) {
+        toast(err && err.code === 'declined' ? '保存をやめました' : '保存できませんでした', !(err && err.code === 'declined')); return false;
+      });
+    });
+    if (window.PKDrive && window.PKDrive.wants()) return window.PKDrive.save(blob, filename);
+    var url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    return Promise.resolve(true);
+  }
+
+  $('exGo').onclick = function () {
+    var pgs = exportPages(), groups = groupPages(pgs);
+    if (!groups || !groups.length) return;
+    var opt = {
+      name: safeName($('exName').value), fmt: radioVal('exFmt'), raster: $('exRaster').checked,
+      pageNo: $('exPageNo').value, start: Math.max(0, parseInt($('exPageStart').value, 10) || 0), water: $('exWater').value.trim().slice(0, 30),
+      nup: parseInt(radioVal('exNup'), 10) || 1, bookmarks: $('exBookmarks').checked
+    };
+    var qq = QUALITY[$('exQuality').value] || QUALITY.normal; opt.dpi = qq.dpi; opt.q = qq.q;
+    closeExport();
+    runExport(groups, opt).catch(function (err) {
+      console.error(err); busy.hide();
+      toast('書き出せませんでした。ページ数を分けるか、開き直してお試しください。', true);
+    });
+  };
+
+  function ensureFonts() {
+    if (window.PDF_OFFLINE || !document.fonts || !document.fonts.load) return Promise.resolve();
+    var t = new Promise(function (r) { setTimeout(r, 2000); });
+    return Promise.race([Promise.all([document.fonts.load('700 16px "Noto Sans JP"', 'あ1'), document.fonts.load('500 16px "Noto Sans JP"', 'あ1')]).catch(function () {}), t]);
+  }
+
+  function canvasBlob(c, type, q) { return new Promise(function (res, rej) { c.toBlob(function (b) { b ? res(b) : rej(new Error('blob')); }, type, q); }); }
+  function blobBytes(b) { return b.arrayBuffer ? b.arrayBuffer().then(function (x) { return new Uint8Array(x); }) : new Promise(function (res) { var r = new FileReader(); r.onload = function () { res(new Uint8Array(r.result)); }; r.readAsArrayBuffer(b); }); }
+
+  // 重ねる絵の範囲（表示の座標、pt）。注記の外枠に線の太さや影のぶんを足し、ページの中に収める
+  function overlayRect(pg, opt, d) {
+    if (opt.water) return { x: 0, y: 0, w: d[0], h: d[1] };
+    var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    function add(x, y, w, h) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h); }
+    pg.ann.forEach(function (a) {
+      var b = annBounds(a), m = 10 + (a.width || 0) * 2 + (a.size || 0) * 0.5;
+      add(b.x - m, b.y - m, b.w + m * 2, b.h + m * 2);
+      if (a.t === 'callout') add(a.ax - m, a.ay - m, m * 2, m * 2);
+    });
+    if (opt.pageNo) { if (opt.pageNo === 'tr') add(0, 0, d[0], 50); else add(0, d[1] - 50, d[0], 50); }
+    x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); x1 = Math.min(d[0], Math.ceil(x1)); y1 = Math.min(d[1], Math.ceil(y1));
+    if (!(x1 > x0 && y1 > y0)) return { x: 0, y: 0, w: 1, h: 1 };
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+  function overlayScale(d) { return Math.min(300 / 72, 6000 / Math.max(d[0], d[1])); }
+  function mb(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB'; }
+  function needsOverlay(pg, opt) { return pg.ann.length || opt.pageNo || opt.water; }
+  function rasterScale(pg, opt) { var d = dispSize(pg); return Math.min(((opt && opt.dpi) || 200) / 72, 4200 / Math.max(d[0], d[1])); }
+
+  // ページを1枚の絵にする（下地＋注記＋番号・透かし）
+  function rasterPage(pg, no, total, opt, runsOut) {
+    var sc = rasterScale(pg, opt), c = document.createElement('canvas');
+    return renderBase(pg, c, sc).then(function () {
+      var base = document.createElement('canvas'); base.width = c.width; base.height = c.height; base.getContext('2d').drawImage(c, 0, 0);
+      var ctx = c.getContext('2d');
+      if (runsOut) { var rr = recordText(ctx, sc); runsOut.get = function () { return rr; }; }
+      drawAnns(ctx, pg, sc, base);
+      drawDeco(ctx, pg, sc, no, total, opt);
+      base.width = 1;
+      return c;
+    });
+  }
+
+  var libDocs = {};
+  function libDoc(src) {
+    if (libDocs[src.id]) return libDocs[src.id];
+    libDocs[src.id] = PDFLib.PDFDocument.load(src.bytes, { updateMetadata: false }).catch(function (err) {
+      console.warn('copy failed, raster', err); src.rasterOnly = true; return null;
+    });
+    return libDocs[src.id];
+  }
+
+  function runExport(groups, opt) {
+    var total = groups.reduce(function (n, g) { return n + g.length; }, 0), done = 0;
+    var outs = [];
+    busy.show('書き出しています', '準備中');
+    return ensureFonts().then(function () {
+      var chain = Promise.resolve();
+      groups.forEach(function (g, gi) {
+        chain = chain.then(function () {
+          var fname = groups.length > 1 ? opt.name + '_' + String(gi + 1).padStart(String(groups.length).length < 2 ? 2 : String(groups.length).length, '0') : opt.name;
+          var tick = function () { done++; busy.step(done, total, done + ' / ' + total + 'ページ'); return nextFrame(); };
+          var job = opt.fmt === 'pdf' ? buildPdf(g, opt, tick) : opt.fmt === 'txt' ? buildText(g, tick) : buildImages(g, opt, tick, fname, groups.length > 1);
+          return job.then(function (files) {
+            if (opt.fmt === 'pdf') outs.push({ name: fname + '.pdf', blob: files });
+            else if (opt.fmt === 'txt') outs.push({ name: fname + '.txt', blob: files });
+            else outs = outs.concat(files);
+          });
+        });
+      });
+      return chain;
+    }).then(function () {
+      if (outs.length === 1) return download(outs[0].blob, outs[0].name).then(function (ok) { return [ok, outs[0].name]; });
+      busy.step(total, total, 'ZIPにまとめています');
+      var zip = new JSZip();
+      outs.forEach(function (o) { zip.file(o.name, o.blob); });
+      return zip.generateAsync({ type: 'blob', compression: 'STORE' }).then(function (zb) {
+        var n = opt.name + '.zip';
+        return download(zb, n).then(function (ok) { return [ok, n + '（' + outs.length + 'ファイル）']; });
+      });
+    }).then(function (r) {
+      busy.hide();
+      if (r[0]) {
+        S.dirty = false;
+        var srcBytes = 0, seenSrc = {};
+        groups.forEach(function (g) { g.forEach(function (p) { var s = S.sources[p.src]; if (s && !seenSrc[s.id]) { seenSrc[s.id] = 1; srcBytes += (s.bytes && s.bytes.length) || 0; } }); });
+        var outBytes = outs.reduce(function (n, o) { return n + (o.blob ? o.blob.size : 0); }, 0);
+        var done = window.PKDrive && window.PKDrive.wants() ? 'をドライブの「PDF工房」フォルダに入れました' : 'を書き出しました';
+        if (opt.raster && opt.fmt === 'pdf' && srcBytes && outBytes > srcBytes * 1.1) toast('「' + r[1] + '」' + done + '。画像にしたため、元より大きくなりました（' + mb(srcBytes) + '→' + mb(outBytes) + '）。文字のPDFは、画像にしない方が軽くなります。');
+        else toast('「' + r[1] + '」' + done + '。元のファイルはそのままです');
+      }
+    });
+  }
+
+  function buildImages(g, opt, tick, fname, many) {
+    var out = [], type = opt.fmt === 'png' ? 'image/png' : 'image/jpeg', ext = opt.fmt === 'png' ? '.png' : '.jpg';
+    var chain = Promise.resolve();
+    g.forEach(function (pg, i) {
+      chain = chain.then(function () {
+        var no = pageIndex(pg.uid) + opt.start;
+        return rasterPage(pg, no, S.pages.length, opt).then(function (c) { return canvasBlob(c, type, 0.92); }).then(function (b) {
+          out.push({ name: (g.length > 1 || many ? fname + '_p' + String(i + 1).padStart(3, '0') : fname) + ext, blob: b });
+          return tick();
+        });
+      });
+    });
+    return chain.then(function () { return out; });
+  }
+
+  function buildPdf(g, opt, tick) {
+    var L = PDFLib, out, copied = {};
+    function rasterNeeded(pg) {
+      var src = S.sources[pg.src];
+      return opt.raster || hasBurn(pg) || !!(src && src.kind === 'pdf' && (src.encrypted || src.rasterOnly));
+    }
+    var layer = null, outIndex = {}, formSrcs = [], prep = {};
+    function noteOut(pg) { var k = (pg.src || '') + ':' + pg.idx; if (outIndex[k] === undefined) outIndex[k] = out.getPageCount() - 1; }
+    return L.PDFDocument.create().then(function (doc) {
+      out = doc; layer = new TextLayer(doc);
+      doc.setTitle(opt.name); doc.setCreator('PDF工房'); doc.setProducer('PDF工房');
+      doc.setCreationDate(new Date()); doc.setModificationDate(new Date());
+      // 元のPDFごとに、使うページをまとめて写す（同じフォントなどを何度も入れないため）
+      var need = {};
+      g.forEach(function (pg) {
+        var src = S.sources[pg.src];
+        if (src && src.kind === 'pdf' && !rasterNeeded(pg)) (need[src.id] = need[src.id] || []).push(pg.idx);
+      });
+      var chain = Promise.resolve();
+      Object.keys(need).forEach(function (id) {
+        chain = chain.then(function () { return libDoc(S.sources[id]); }).then(function (ld) {
+          if (!ld) return;
+          var uniq = need[id].filter(function (v, i, a) { return a.indexOf(v) === i; });
+          try { prep[id] = pkPrep(ld, id); if (prep[id].form) formSrcs.push({ ld: ld, form: prep[id].form }); } catch (e) { console.warn('prep', e); }
+          return doc.copyPages(ld, uniq).then(function (pages) {
+            var map = {}, used = {};
+            uniq.forEach(function (idx, i) { map[idx] = pages[i]; });
+            copied[id] = { map: map, used: used, ld: ld };
+          });
+        });
+      });
+      return chain;
+    }).then(function () {
+      var chain = Promise.resolve();
+      g.forEach(function (pg) { chain = chain.then(function () { return addOne(pg); }).then(tick); });
+      return chain;
+    }).then(function () {
+      // しおり：元のファイルが変わる所ごとに。元のPDFにしおりがあれば、その下に残す
+      var marks = [], used = {}, div = opt.nup > 1 ? opt.nup : 1;
+      g.forEach(function (pg, i) {
+        if (!pg.src) return;
+        if (i === 0 || pg.src !== g[i - 1].src) {
+          var kids = prep[pg.src] ? mapOutline(prep[pg.src].outline, pg.src, outIndex, div) : [];
+          if (used[pg.src]) kids = []; // 同じファイルが2か所に分かれるときは、元のしおりは最初の所にだけ付ける
+          marks.push({ title: baseName(S.sources[pg.src] ? S.sources[pg.src].name : ''), page: Math.floor(i / div), kids: kids }); used[pg.src] = 1;
+        }
+      });
+      try { pkFinish(out, outIndex, formSrcs); } catch (e) { console.warn('links/forms', e); }
+      layer.finish();
+      var final = opt.nup > 1 ? nupify(out, opt.nup) : Promise.resolve(out);
+      return final.then(function (doc) {
+        var tree = (opt.bookmarks && Object.keys(used).length > 1) ? marks : marks.reduce(function (acc, m) { return acc.concat(m.kids); }, []);
+        try { addOutlineTree(doc, tree); } catch (e) { console.warn('outline', e); }
+        if (doc !== out) { doc.setTitle(opt.name); doc.setCreator('PDF工房'); doc.setProducer('PDF工房'); }
+        return doc.save({ useObjectStreams: true });
+      });
+    })
+      .then(function (bytes) { return new Blob([bytes], { type: 'application/pdf' }); });
+
+    // 同じページを2回使うとき（複製したページ）は、2回目からもう一度写す
+    function copiedPage(id, idx) {
+      var c = copied[id];
+      if (!c || !c.map[idx]) return Promise.resolve(null);
+      if (!c.used[idx]) { c.used[idx] = true; return Promise.resolve(c.map[idx]); }
+      return out.copyPages(c.ld, [idx]).then(function (p) { return p[0]; });
+    }
+
+    function addOne(pg) {
+      var src = S.sources[pg.src], no = pageIndex(pg.uid) + opt.start, total = S.pages.length, d = dispSize(pg);
+      var raster = rasterNeeded(pg) || (src && src.kind === 'pdf' && !copied[src.id]);
+      if (raster) {
+        var ro = {};
+        return rasterPage(pg, no, total, opt, ro).then(function (c) { return canvasBlob(c, 'image/jpeg', opt.q || 0.9); }).then(blobBytes).then(function (b) {
+          return Promise.all([out.embedJpg(b), pageTextRuns(pg)]).then(function (r) {
+            var p = out.addPage([d[0], d[1]]); p.drawImage(r[0], { x: 0, y: 0, width: d[0], height: d[1] }); noteOut(pg);
+            // 画像にしたページにも、見えない字を重ねて検索・コピーできるようにする（隠した字は入れない）
+            layer.add(p, r[1].concat(ro.get ? ro.get() : []), [1, 0, 0, -1, 0, d[1]]);
+          });
+        });
+      }
+      var pagePromise;
+      if (src && src.kind === 'pdf') {
+        pagePromise = copiedPage(src.id, pg.idx).then(function (p) { if (!p) throw new Error('copy'); return out.addPage(p); });
+      } else if (src && src.kind === 'image') {
+        pagePromise = (src.mime === 'image/png' ? out.embedPng(src.bytes) : out.embedJpg(src.bytes)).then(function (img) {
+          var p = out.addPage([pg.w, pg.h]); p.drawImage(img, { x: 0, y: 0, width: pg.w, height: pg.h }); return p;
+        });
+      } else pagePromise = Promise.resolve(out.addPage([pg.w, pg.h]));
+      return pagePromise.then(function (page) {
+        noteOut(pg);
+        page.setRotation(L.degrees(pg.rot));
+        if (!needsOverlay(pg, opt)) return;
+        // 注記は絵にして重ねる（300dpi 相当）。書いた字は、見えない字の層にも入れて検索・コピーできるようにする
+        // 絵は、注記のある所だけの大きさにする（ページ全体の絵にすると、ページが多いとき重く、遅くなる）
+        var sc = overlayScale(d), r = overlayRect(pg, opt, d), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(r.w * sc)); c.height = Math.max(1, Math.round(r.h * sc));
+        var ctx = c.getContext('2d'); ctx.__ox = r.x; ctx.__oy = r.y;
+        var runs = recordText(ctx, sc);
+        drawAnns(ctx, pg, sc, null);
+        drawDeco(ctx, pg, sc, no, total, opt);
+        return canvasBlob(c, 'image/png').then(blobBytes).then(function (b) { return out.embedPng(b); }).then(function (img) {
+          var M = dispToPageMatrix(page, pg.rot), ctxs = out.context;
+          page.node.wrapContentStreams(ctxs.register(ctxs.stream('q')), ctxs.register(ctxs.stream('Q')));
+          var nm = page.node.newXObject('PKOv', img.ref).toString();
+          page.node.addContentStream(ctxs.register(ctxs.flateStream(['q', M.map(pdfNum).join(' ') + ' cm', [r.w, 0, 0, -r.h, r.x, r.y + r.h].map(pdfNum).join(' ') + ' cm', nm + ' Do', 'Q'].join('\n'))));
+          layer.add(page, runs, M);
+        });
+      });
+    }
+  }
+
+  // 2ページ・4ページを1枚に並べる（印刷用）
+  function nupify(src, n) {
+    var L = PDFLib;
+    return L.PDFDocument.create().then(function (doc) {
+      var pages = src.getPages();
+      // 中身のないページ（白紙）は、そのままでは並べられないので空の中身を足す
+      pages.forEach(function (p) { if (!p.node.Contents()) p.pushOperators(); });
+      var boxes = pages.map(function (p) { var cb = p.getCropBox(); return { left: cb.x, bottom: cb.y, right: cb.x + cb.width, top: cb.y + cb.height }; });
+      return doc.embedPages(pages, boxes).then(function (emb) {
+        var r0 = ((pages[0].getRotation().angle % 360) + 360) % 360, w0 = emb[0].width, h0 = emb[0].height;
+        var portrait = (r0 % 180 ? w0 : h0) >= (r0 % 180 ? h0 : w0);
+        var A = [595.28, 841.89], sheetW, sheetH, cols, rows;
+        if (n === 2) { if (portrait) { sheetW = A[1]; sheetH = A[0]; cols = 2; rows = 1; } else { sheetW = A[0]; sheetH = A[1]; cols = 1; rows = 2; } }
+        else { cols = 2; rows = 2; if (portrait) { sheetW = A[0]; sheetH = A[1]; } else { sheetW = A[1]; sheetH = A[0]; } }
+        var m = 14, gap = 8, cw = (sheetW - 2 * m - (cols - 1) * gap) / cols, ch = (sheetH - 2 * m - (rows - 1) * gap) / rows, sheet = null;
+        emb.forEach(function (ep, i) {
+          var slot = i % n; if (slot === 0) sheet = doc.addPage([sheetW, sheetH]);
+          var col = slot % cols, row = Math.floor(slot / cols);
+          var r = ((pages[i].getRotation().angle % 360) + 360) % 360, w = ep.width, h = ep.height;
+          var dw = r % 180 ? h : w, dh = r % 180 ? w : h, s = Math.min(cw / dw, ch / dh);
+          var cx = m + col * (cw + gap) + (cw - dw * s) / 2, cy = sheetH - m - row * (ch + gap) - ch + (ch - dh * s) / 2;
+          var o = { xScale: s, yScale: s };
+          if (r === 90) { o.x = cx; o.y = cy + dh * s; o.rotate = L.degrees(-90); }
+          else if (r === 180) { o.x = cx + dw * s; o.y = cy + dh * s; o.rotate = L.degrees(180); }
+          else if (r === 270) { o.x = cx + dw * s; o.y = cy; o.rotate = L.degrees(90); }
+          else { o.x = cx; o.y = cy; }
+          sheet.drawPage(ep, o);
+          sheet.drawRectangle({ x: cx, y: cy, width: dw * s, height: dh * s, borderColor: L.rgb(0.78, 0.78, 0.78), borderWidth: 0.5 });
+        });
+        return doc;
+      });
+    });
+  }
+
+  // 文字だけを書き出す（メモ帳で開けるように、BOMと改行CRLF）
+  function buildText(g, tick) {
+    var parts = [], chain = Promise.resolve();
+    g.forEach(function (pg, i) {
+      chain = chain.then(function () { return loadText(pg); }).then(function () {
+        var t = pageText(pg);
+        parts.push('－－ ' + (pageIndex(pg.uid) + 1) + 'ページ －－\n' + (t.trim() ? t : '（文字の情報がありません）'));
+        return tick();
+      });
+    });
+    return chain.then(function () { return new Blob(['\ufeff' + parts.join('\n\n').replace(/\n/g, '\r\n')], { type: 'text/plain;charset=utf-8' }); });
+  }
+
+  // 注記の絵を、回転したページにも正しい向きで重ねる
+
+  /* ---------- 元のPDFのしおり・ページ内リンク・記入欄を、書き出したPDFでも使えるようにする ---------- */
+  function pkPrep(ld, srcId) {
+    if (ld.__pk) return ld.__pk;
+    var L = PDFLib, ctx = ld.context, N = function (n) { return L.PDFName.of(n); };
+    var pages = ld.getPages(), idxOf = {};
+    pages.forEach(function (p, i) { idxOf[p.ref.toString()] = i; });
+    function txt(o) { o = ctx.lookup(o); return o && o.decodeText ? o.decodeText() : (o && o.asString ? o.asString().replace(/^\//, '') : ''); }
+    function nameTree(node, key, depth) {
+      node = ctx.lookup(node);
+      if (!(node instanceof L.PDFDict) || depth > 30) return null;
+      var names = ctx.lookup(node.get(N('Names'))), i;
+      if (names instanceof L.PDFArray) for (i = 0; i + 1 < names.size(); i += 2) if (txt(names.get(i)) === key) return names.get(i + 1);
+      var kids = ctx.lookup(node.get(N('Kids')));
+      if (kids instanceof L.PDFArray) for (i = 0; i < kids.size(); i++) { var r = nameTree(kids.get(i), key, depth + 1); if (r) return r; }
+      return null;
+    }
+    function destArr(d, depth) {
+      d = ctx.lookup(d);
+      if (!d || depth > 5) return null;
+      if (d instanceof L.PDFArray) return d;
+      if (d instanceof L.PDFDict) return destArr(d.get(N('D')), depth + 1);
+      var key = txt(d), hit = null;
+      var dests = ctx.lookup(ld.catalog.get(N('Dests')));
+      if (dests instanceof L.PDFDict) hit = dests.get(N(key));
+      if (!hit) { var nm = ctx.lookup(ld.catalog.get(N('Names'))); if (nm instanceof L.PDFDict) hit = nameTree(nm.get(N('Dests')), key, 0); }
+      return hit ? destArr(hit, depth + 1) : null;
+    }
+    function idxOfArr(arr) { var p = arr && arr.get(0); if (p instanceof L.PDFRef) return idxOf[p.toString()]; if (p instanceof L.PDFNumber) return p.asNumber(); return undefined; }
+    function goTo(dict) {
+      var d = dict.get(N('Dest'));
+      if (d) return destArr(d, 0);
+      var act = ctx.lookup(dict.get(N('A')));
+      if (act instanceof L.PDFDict && String(act.get(N('S'))) === '/GoTo') return destArr(act.get(N('D')), 0);
+      return null;
+    }
+    // ページ内リンク：行き先のページを番号にして持たせる（写すとき、行き先のページまで写さないように）
+    pages.forEach(function (p) {
+      var annots = p.node.Annots(); if (!annots) return;
+      for (var i = 0; i < annots.size(); i++) {
+        var a = ctx.lookup(annots.get(i));
+        if (!(a instanceof L.PDFDict) || String(a.get(N('Subtype'))) !== '/Link') continue;
+        var arr = goTo(a), ix = idxOfArr(arr);
+        if (ix === undefined) continue;
+        var view = []; for (var k = 1; k < arr.size(); k++) view.push(arr.get(k));
+        a.delete(N('Dest')); a.delete(N('A'));
+        a.set(N('PKIdx'), L.PDFNumber.of(ix)); a.set(N('PKSrc'), L.PDFString.of(srcId)); a.set(N('PKView'), ctx.obj(view));
+      }
+    });
+    // しおり
+    function walk(first, depth) {
+      var list = [], node = ctx.lookup(first), guard = 0;
+      while (node instanceof L.PDFDict && guard++ < 5000) {
+        var arr = goTo(node);
+        list.push({ title: txt(node.get(N('Title'))), idx: idxOfArr(arr), kids: depth < 12 && node.get(N('First')) ? walk(node.get(N('First')), depth + 1) : [] });
+        node = ctx.lookup(node.get(N('Next')));
+      }
+      return list;
+    }
+    var root = ctx.lookup(ld.catalog.get(N('Outlines'))), outline = [];
+    try { if (root instanceof L.PDFDict && root.get(N('First'))) outline = walk(root.get(N('First')), 0); } catch (e) { outline = []; }
+    var form = ctx.lookup(ld.catalog.get(N('AcroForm')));
+    ld.__pk = { outline: outline, form: form instanceof L.PDFDict ? form : null };
+    return ld.__pk;
+  }
+  // 書き出したPDFで：リンクの行き先をつなぎ直し、記入欄をまとめる
+  function pkFinish(out, outIndex, formSrcs) {
+    var L = PDFLib, ctx = out.context, N = function (n) { return L.PDFName.of(n); }, fields = [], seen = {};
+    out.getPages().forEach(function (p) {
+      var annots = p.node.Annots(); if (!annots) return;
+      for (var i = annots.size() - 1; i >= 0; i--) {
+        var ref = annots.get(i), a = ctx.lookup(ref);
+        if (!(a instanceof L.PDFDict)) continue;
+        var pki = a.get(N('PKIdx'));
+        if (pki) {
+          var src = ctx.lookup(a.get(N('PKSrc'))).decodeText(), j = outIndex[src + ':' + pki.asNumber()], view = ctx.lookup(a.get(N('PKView')));
+          a.delete(N('PKIdx')); a.delete(N('PKSrc')); a.delete(N('PKView'));
+          if (j === undefined) { annots.remove(i); continue; } // 行き先のページを書き出さないときは、リンクを外す
+          var arr = [out.getPage(j).ref];
+          if (view instanceof L.PDFArray && view.size()) for (var k = 0; k < view.size(); k++) arr.push(view.get(k)); else arr.push(N('XYZ'), L.PDFNull, L.PDFNull, L.PDFNull);
+          a.set(N('Dest'), ctx.obj(arr));
+        }
+        if (String(a.get(N('Subtype'))) === '/Widget') {
+          var cur = a, curRef = ref, g = 0;
+          while (cur.get(N('Parent')) && g++ < 30) { curRef = cur.get(N('Parent')); cur = ctx.lookup(curRef); if (!(cur instanceof L.PDFDict)) break; }
+          if (curRef instanceof L.PDFRef && !seen[curRef.toString()]) { seen[curRef.toString()] = 1; fields.push(curRef); }
+        }
+      }
+    });
+    if (fields.length && formSrcs.length) {
+      var f0 = formSrcs[0], cp = L.PDFObjectCopier.for(f0.ld.context, ctx), acro = { Fields: fields };
+      ['DR', 'DA', 'Q'].forEach(function (k) { var v = f0.form.get(N(k)); if (v) acro[k] = cp.copy(v); });
+      out.catalog.set(N('AcroForm'), ctx.register(ctx.obj(acro)));
+    }
+  }
+  // しおりを木の形で付ける（nodes：[{ title, page, kids }]）
+  function addOutlineTree(doc, nodes) {
+    if (!nodes.length) return;
+    var L = PDFLib, ctx = doc.context, rootRef = ctx.nextRef(), total = 0;
+    function build(list, parentRef) {
+      var refs = list.map(function () { return ctx.nextRef(); });
+      list.forEach(function (n, i) {
+        var d = ctx.obj({ Title: L.PDFHexString.fromText(n.title || ''), Parent: parentRef, Dest: [doc.getPage(Math.max(0, Math.min(n.page, doc.getPageCount() - 1))).ref, 'XYZ', null, null, null] });
+        if (i > 0) d.set(L.PDFName.of('Prev'), refs[i - 1]);
+        if (i < list.length - 1) d.set(L.PDFName.of('Next'), refs[i + 1]);
+        if (n.kids && n.kids.length) { var kr = build(n.kids, refs[i]); d.set(L.PDFName.of('First'), kr[0]); d.set(L.PDFName.of('Last'), kr[kr.length - 1]); d.set(L.PDFName.of('Count'), L.PDFNumber.of(-n.kids.length)); }
+        ctx.assign(refs[i], d); total++;
+      });
+      return refs;
+    }
+    var top = build(nodes, rootRef);
+    ctx.assign(rootRef, ctx.obj({ Type: 'Outlines', First: top[0], Last: top[top.length - 1], Count: top.length }));
+    doc.catalog.set(L.PDFName.of('Outlines'), rootRef);
+    doc.catalog.set(L.PDFName.of('PageMode'), L.PDFName.of('UseOutlines'));
+  }
+  // 元のしおりを、書き出したページの番号に置き換える（書き出さないページを指すものは外し、その下の項目は残す）
+  function mapOutline(list, srcId, outIndex, div) {
+    var res = [];
+    (list || []).forEach(function (it) {
+      var kids = mapOutline(it.kids, srcId, outIndex, div), j = it.idx === undefined ? undefined : outIndex[srcId + ':' + it.idx];
+      if (j === undefined) { res = res.concat(kids); return; }
+      res.push({ title: it.title, page: Math.floor(j / div), kids: kids });
+    });
+    return res;
+  }
+
+  /* ---------- 見えない字の層（書き足した字や、画像にしたページの字を、検索・コピーできるようにする） ----------
+     字の形は持たない Type3 の字体を使い、Unicode への対応表（ToUnicode）だけを持たせる。描き方 3（見えない）で置く。 */
+  function TextLayer(doc) { this.doc = doc; this.code = {}; this.fonts = []; }
+  TextLayer.prototype.codeOf = function (ch) {
+    var c = this.code[ch];
+    if (c) return c;
+    var f = this.fonts[this.fonts.length - 1];
+    if (!f || f.chars.length >= 255) { f = { ref: this.doc.context.nextRef(), chars: [], i: this.fonts.length }; this.fonts.push(f); }
+    f.chars.push(ch);
+    c = this.code[ch] = { f: f, n: f.chars.length - 1 };
+    return c;
+  };
+  function pdfNum(v) { var s = (Math.round(v * 10000) / 10000).toString(); return s === '-0' ? '0' : s; }
+  // runs：[{ str, m:[a,b,c,d,e,f]（表示の座標、y は下向き。字の上向きは -c,-d）, tz }]、M：表示の座標→ページの座標
+  TextLayer.prototype.add = function (page, runs, M) {
+    var self = this, keys = {}, out = ['q', M.map(pdfNum).join(' ') + ' cm', 'BT', '3 Tr'];
+    var used = false;
+    runs.forEach(function (r) {
+      var chars = Array.from(String(r.str).replace(/[\u0000-\u001f]/g, ''));
+      if (!chars.length || !chars.some(function (ch) { return ch.trim(); })) return;
+      out.push(r.m.map(pdfNum).join(' ') + ' Tm', pdfNum(Math.max(1, Math.min(1000, r.tz || 100))) + ' Tz');
+      var cur = null, hex = '';
+      function flush() { if (cur && hex) out.push(keys[cur.i] + ' 1 Tf <' + hex + '> Tj'); hex = ''; }
+      chars.forEach(function (ch) {
+        var c = self.codeOf(ch);
+        if (!keys[c.f.i]) keys[c.f.i] = page.node.newFontDictionary('TL', c.f.ref).toString();
+        if (cur !== c.f) { flush(); cur = c.f; }
+        hex += (c.n < 16 ? '0' : '') + c.n.toString(16);
+      });
+      flush(); used = true;
+    });
+    if (!used) return;
+    out.push('ET', 'Q');
+    var ctx = this.doc.context;
+    page.node.addContentStream(ctx.register(ctx.flateStream(out.join('\n'))));
+  };
+  TextLayer.prototype.finish = function () {
+    var ctx = this.doc.context, L = PDFLib;
+    this.fonts.forEach(function (f) {
+      var n = f.chars.length, diff = [0], widths = [];
+      for (var i = 0; i < n; i++) { diff.push(L.PDFName.of('g')); widths.push(1000); }
+      var cm = ['/CIDInit /ProcSet findresource begin', '12 dict begin', 'begincmap',
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def', '/CMapName /PK-UCS' + f.i + ' def', '/CMapType 2 def',
+        '1 begincodespacerange', '<00> <FF>', 'endcodespacerange'];
+      for (var s = 0; s < n; s += 100) {
+        var part = f.chars.slice(s, s + 100);
+        cm.push(part.length + ' beginbfchar');
+        part.forEach(function (ch, k) {
+          var u = '', j;
+          for (j = 0; j < ch.length; j++) u += ('000' + ch.charCodeAt(j).toString(16)).slice(-4);
+          cm.push('<' + ('0' + (s + k).toString(16)).slice(-2) + '> <' + u + '>');
+        });
+        cm.push('endbfchar');
+      }
+      cm.push('endcmap', 'CMapName currentdict /CMap defineresource pop', 'end', 'end');
+      var glyph = ctx.register(ctx.flateStream('1000 0 d0'));
+      var dict = ctx.obj({
+        Type: 'Font', Subtype: 'Type3', Name: 'PKText' + f.i, FontBBox: [0, 0, 0, 0], FontMatrix: [0.001, 0, 0, 0.001, 0, 0],
+        CharProcs: { g: glyph }, Encoding: { Type: 'Encoding', Differences: diff }, FirstChar: 0, LastChar: Math.max(0, n - 1),
+        Widths: widths, Resources: {}, ToUnicode: ctx.register(ctx.flateStream(cm.join('\n')))
+      });
+      ctx.assign(f.ref, dict);
+    });
+  };
+  // 表示の座標（左上が原点、y は下向き）→ページの座標。向きと見える範囲（CropBox）を考える
+  function dispToPageMatrix(page, rot) {
+    var cb = page.getCropBox(), x0 = cb.x, y0 = cb.y, w = cb.width, h = cb.height;
+    if (rot === 90) return [0, 1, 1, 0, x0, y0];
+    if (rot === 180) return [-1, 0, 0, 1, x0 + w, y0];
+    if (rot === 270) return [0, -1, -1, 0, x0 + w, y0 + h];
+    return [1, 0, 0, -1, x0, y0 + h];
+  }
+  // キャンバスに書いた字を、置いた場所ごとに書き留める（sc は 1pt あたりの画素）
+  function recordText(ctx, sc) {
+    var runs = [], orig = ctx.fillText;
+    ctx.fillText = function (t, x, y) {
+      var s = String(t);
+      if (s.trim()) {
+        var T = ctx.getTransform(), mt = ctx.measureText(s), w = mt.width;
+        var px = parseFloat((/(\d+(?:\.\d+)?)px/.exec(ctx.font) || [0, 10])[1]) || 10;
+        var ox = x, oy = y, al = ctx.textAlign, bl = ctx.textBaseline;
+        if (al === 'center') ox -= w / 2; else if (al === 'right' || al === 'end') ox -= w;
+        if (bl === 'top' || bl === 'hanging') oy += px * 0.88; else if (bl === 'middle') oy += px * 0.35; else if (bl === 'bottom' || bl === 'ideographic') oy -= px * 0.12;
+        var a = T.a / sc, b = T.b / sc, c = T.c / sc, d = T.d / sc, e = T.e / sc + (ctx.__ox || 0), f = T.f / sc + (ctx.__oy || 0);
+        runs.push({ str: s, m: [a * px, b * px, -c * px, -d * px, a * ox + c * oy + e, b * ox + d * oy + f], tz: 100 * w / (Array.from(s).length * px) });
+      }
+      return orig.apply(ctx, arguments);
+    };
+    return runs;
+  }
+  // 元のPDFの字（表示の座標）。隠した所（黒塗り・書き換えの覆い）にかかる字は入れない
+  function pageTextRuns(pg) {
+    var src = S.sources[pg.src];
+    if (!src || src.kind !== 'pdf' || !src.doc) return Promise.resolve([]);
+    var covers = pg.ann.filter(function (a) { return a.t === 'mask' || a.t === 'retext'; }).map(function (a) {
+      return a.t === 'retext' ? { x: a.cx, y: a.cy, w: a.cw, h: a.ch } : { x: Math.min(a.x, a.x + a.w), y: Math.min(a.y, a.y + a.h), w: Math.abs(a.w), h: Math.abs(a.h) };
+    });
+    return src.doc.getPage(pg.idx + 1).then(function (p) {
+      var vp = p.getViewport({ scale: 1, rotation: pg.rot });
+      return p.getTextContent().then(function (tc) {
+        var runs = [];
+        tc.items.forEach(function (it) {
+          if (!it.str || !it.str.trim()) return;
+          var m = pdfjsLib.Util.transform(vp.transform, it.transform);
+          var fs = Math.hypot(m[2], m[3]) || Math.hypot(m[0], m[1]), ul = Math.hypot(m[0], m[1]) || 1;
+          if (!fs) return;
+          var n = Array.from(it.str).length, w = it.width || fs * n * 0.6;
+          // 字のまわりの四角（表示の座標）
+          var ux = m[0] / ul, uy = m[1] / ul, vx = -m[2] / fs, vy = -m[3] / fs, e = m[4], f = m[5];
+          var pts = [[e - vx * fs * 0.2, f - vy * fs * 0.2], [e + ux * w - vx * fs * 0.2, f + uy * w - vy * fs * 0.2], [e + vx * fs, f + vy * fs], [e + ux * w + vx * fs, f + uy * w + vy * fs]];
+          var xs = pts.map(function (q) { return q[0]; }), ys = pts.map(function (q) { return q[1]; });
+          var bx0 = Math.min.apply(null, xs), by0 = Math.min.apply(null, ys), bx1 = Math.max.apply(null, xs), by1 = Math.max.apply(null, ys);
+          var hidden = covers.some(function (r) { return bx0 < r.x + r.w + 0.5 && bx1 > r.x - 0.5 && by0 < r.y + r.h + 0.5 && by1 > r.y - 0.5; });
+          if (hidden) return;
+          runs.push({ str: it.str, m: m, tz: 100 * w / (n * ul) });
+        });
+        return runs;
+      });
+    }).catch(function () { return []; });
+  }
+
+  /* ---------- はじめ ---------- */
+  renderTools();
+  renderProps();
+  refreshAll();
+  window.addEventListener('error', function (e) {
+    if (e && e.message === 'Script error.' && !e.filename) return;
+    toast('うまく動きませんでした。直前の操作を戻すか、ページを開き直してください。', true);
+  });
+  window.__pdfApp = { S: S, toast: toast, pushUndo: pushUndo, openFiles: openFiles, runExport: runExport, setTool: setTool, rotatePages: rotatePages, matchFont: matchFont, decodeFontName: decodeFontName, fontAvail: fontAvail, movePages: movePages, openSheet: openSheet, isSmall: isSmall, loadPhrases: loadPhrases, STYLE: STYLE, loadSigns: loadSigns, openSignPad: openSignPad, annBounds: annBounds, handlesOf: handlesOf, pageFonts: pageFonts, findAnn: findAnn };
+})();
+</script>

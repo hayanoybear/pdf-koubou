@@ -1,0 +1,352 @@
+<script>
+/* PDF工房：GitHub版だけで使う、保存先を選ぶしくみ。
+ * - はじめに「Google ドライブとつなぐ」か「つながずに使う」を選ぶ。
+ * - つながないときは、PDFはこの端末の中だけで処理し、どこにも送らない（ここのしくみは何もしない）。
+ * - つないだときは、マイドライブの「PDF工房」フォルダの中のファイルだけを開いたり、書き出したファイルを入れたりする。
+ *   権限は drive.file だけ（PDF工房が作ったファイルと、PDF工房で開いたファイルだけを読み書きできる）。
+ * - 端末に残すのは、選んだ保存先と、前にログインしたアカウントのメールアドレスだけ。PDFの中身は残さない。
+ */
+(function () {
+  'use strict';
+  var CLIENT_ID = window.PDF_CLIENT_ID || '';
+  var SCOPE = 'https://www.googleapis.com/auth/drive.file';
+  var GIS_URL = 'https://accounts.google.com/gsi/client';
+  var API = 'https://www.googleapis.com/drive/v3';
+  var UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+  var FOLDER_NAME = 'PDF工房';
+  var LS_MODE = 'pdfkoubou_mode';      // 'drive' か 'local'
+  var LS_HINT = 'pdfkoubou_login_hint';
+  var LS_TARGET = 'pdfkoubou_save_target'; // 書き出しの保存先 'drive' か 'device'
+
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* なし */ } }
+  function el(tag, attrs, text) { var e = document.createElement(tag); Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); }); if (text != null) e.textContent = text; return e; }
+  function $(id) { return document.getElementById(id); }
+  function toast(t, bad) { var a = window.__pdfApp; if (a && a.toast) a.toast(t, bad); else console.log(t); }
+
+  var token = null, tokenExp = 0, tokenClient = null, tokenWait = null, folderId = null, user = null;
+
+  function loadGis() {
+    if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = GIS_URL; s.async = true;
+      s.onload = function () { resolve(); };
+      s.onerror = function () { reject(new Error('Google のログインの部品を読めませんでした（通信を確かめてください）')); };
+      document.head.appendChild(s);
+    });
+  }
+  /** トークンをもらう。ボタンを押したときに呼ぶ（ログインの窓が開く） */
+  function getToken() {
+    if (token && Date.now() < tokenExp - 60000) return Promise.resolve(token);
+    if (!CLIENT_ID) return Promise.reject(new Error('この版はまだドライブとつなげません（設定がありません）'));
+    if (tokenWait) return tokenWait;
+    tokenWait = loadGis().then(function () {
+      return new Promise(function (resolve, reject) {
+        var cb = function (res) {
+          if (res && res.access_token) {
+            if (!google.accounts.oauth2.hasGrantedAllScopes(res, SCOPE)) { reject(new Error('ドライブを使うことが許可されませんでした')); return; }
+            token = res.access_token; tokenExp = Date.now() + (Number(res.expires_in) || 3600) * 1000;
+            resolve(token);
+          } else reject(new Error(res && res.error === 'access_denied' ? 'ドライブを使うことが許可されませんでした' : 'ログインできませんでした'));
+        };
+        if (!tokenClient) {
+          tokenClient = google.accounts.oauth2.initTokenClient({
+            client_id: CLIENT_ID, scope: SCOPE, callback: cb,
+            error_callback: function (e) { reject(new Error(e && e.type === 'popup_closed' ? 'ログインの窓が閉じられました' : 'ログインの窓を開けませんでした（ポップアップを許可してください）')); }
+          });
+        } else tokenClient.callback = cb;
+        var hint = lsGet(LS_HINT);
+        tokenClient.requestAccessToken({ prompt: hint ? '' : 'select_account', login_hint: hint || undefined });
+      });
+    });
+    var p = tokenWait;
+    p.then(function () { tokenWait = null; }, function () { tokenWait = null; });
+    return p;
+  }
+  function api(method, url, body, headers) {
+    if (!token || Date.now() >= tokenExp - 30000) { token = null; return Promise.reject(Object.assign(new Error('ドライブとのつながりが切れました。もう一度つないでください'), { authLost: true })); }
+    var h = Object.assign({ Authorization: 'Bearer ' + token }, headers || {});
+    return fetch(url, { method: method, headers: h, body: body }).then(function (r) {
+      if (r.status === 401) { token = null; throw Object.assign(new Error('ドライブとのつながりが切れました。もう一度つないでください'), { authLost: true }); }
+      if (!r.ok) { var e = new Error('ドライブが答えませんでした（' + r.status + '）'); e.status = r.status; throw e; }
+      return r;
+    });
+  }
+  function apiJson(method, url, obj) {
+    return api(method, url, obj ? JSON.stringify(obj) : undefined, obj ? { 'Content-Type': 'application/json; charset=UTF-8' } : null).then(function (r) { return r.json(); });
+  }
+  function q(s) { return "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'"; }
+
+  function whoAmI() {
+    return apiJson('GET', API + '/about?fields=user(emailAddress,displayName)').then(function (a) {
+      user = a && a.user ? a.user : null;
+      if (user && user.emailAddress) lsSet(LS_HINT, user.emailAddress);
+    }).catch(function () { /* 名前が読めなくても続ける */ });
+  }
+  /** マイドライブの「PDF工房」フォルダ（PDF工房が作ったもの）を探し、なければ作る */
+  function ensureFolder() {
+    if (folderId) return Promise.resolve(folderId);
+    var query = "mimeType='application/vnd.google-apps.folder' and trashed=false and appProperties has { key='pdfkoubou' and value='root' }";
+    return apiJson('GET', API + '/files?q=' + encodeURIComponent(query) + '&fields=files(id,name)&pageSize=10&spaces=drive').then(function (r) {
+      if (r.files && r.files.length) { folderId = r.files[0].id; return folderId; }
+      return apiJson('POST', API + '/files?fields=id', { name: FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder', appProperties: { pdfkoubou: 'root' } })
+        .then(function (f) { folderId = f.id; return folderId; });
+    });
+  }
+  /** つなぐ（ボタンを押したときに呼ぶ） */
+  function connect() {
+    return getToken().then(whoAmI).then(ensureFolder).then(function () {
+      lsSet(LS_MODE, 'drive'); render();
+      return true;
+    });
+  }
+  function disconnect() {
+    if (token && window.google && google.accounts && google.accounts.oauth2) { try { google.accounts.oauth2.revoke(token, function () {}); } catch (e) { /* なし */ } }
+    token = null; tokenExp = 0; folderId = null; user = null;
+    lsSet(LS_MODE, 'local'); lsSet(LS_TARGET, 'device'); render();
+  }
+  function connected() { return !!(token && Date.now() < tokenExp - 30000 && folderId); }
+  function mode() { return lsGet(LS_MODE); }
+
+  function list() {
+    return ensureFolder().then(function (fid) {
+      var query = q(fid) + " in parents and trashed=false and (mimeType='application/pdf' or mimeType contains 'image/')";
+      return apiJson('GET', API + '/files?q=' + encodeURIComponent(query) + '&fields=files(id,name,mimeType,size,modifiedTime)&orderBy=modifiedTime desc&pageSize=200&spaces=drive');
+    }).then(function (r) { return r.files || []; });
+  }
+  function fetchFile(f) {
+    return api('GET', API + '/files/' + encodeURIComponent(f.id) + '?alt=media').then(function (r) { return r.arrayBuffer(); })
+      .then(function (buf) { return new File([buf], f.name, { type: f.mimeType || 'application/pdf' }); });
+  }
+  var BIG = 4 * 1024 * 1024;
+  function save(blob, filename) {
+    return ensureFolder().then(function (fid) {
+      var type = blob.type || (/\.zip$/i.test(filename) ? 'application/zip' : 'application/pdf');
+      var meta = { name: filename, parents: [fid], appProperties: { pdfkoubou: 'file' } };
+      if (blob.size > BIG) {
+        return api('POST', UPLOAD + '/files?uploadType=resumable&fields=id,name', JSON.stringify(meta), {
+          'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': type, 'X-Upload-Content-Length': String(blob.size)
+        }).then(function (r) {
+          var loc = r.headers.get('Location') || r.headers.get('location');
+          if (!loc || !/^https:\/\/www\.googleapis\.com\/upload\/drive\/v3\/files/.test(loc)) throw new Error('ドライブに送る場所をもらえませんでした');
+          return api('PUT', loc, blob, { 'Content-Type': type });
+        });
+      }
+      var bd = 'pdfkoubou' + Math.random().toString(36).slice(2);
+      var body = new Blob(['--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + bd + '\r\nContent-Type: ' + type + '\r\n\r\n', blob, '\r\n--' + bd + '--']);
+      return api('POST', UPLOAD + '/files?uploadType=multipart&fields=id,name', body, { 'Content-Type': 'multipart/related; boundary=' + bd });
+    }).then(function () { return true; });
+  }
+
+  // ---------- 画面 ----------
+  var STYLE = '.pk-gate{position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;background:rgba(244,246,249,.97);padding:16px}' +
+    '.pk-card{width:min(440px,100%);background:#fff;border-radius:18px;box-shadow:0 12px 40px rgba(16,24,40,.14);padding:28px 24px 20px;text-align:center}' +
+    '.pk-mark{display:inline-flex;width:56px;height:56px;border-radius:14px;align-items:center;justify-content:center;background:linear-gradient(160deg,#2f5d8a,#1d3d5e);color:#fff;font:700 24px system-ui,sans-serif;margin-bottom:8px}' +
+    '.pk-card h1{font-size:1.45rem;margin:2px 0 6px}.pk-card p{font-size:14px;line-height:1.75;margin:8px 0;color:var(--c-sub,#5f6b7a);text-align:left}' +
+    '.pk-btn{display:block;width:100%;margin:10px 0 0;padding:13px 14px;border-radius:12px;border:1px solid var(--c-line,#d9e0e8);background:#fff;font:600 15px inherit;font-family:inherit;cursor:pointer;color:var(--c-text,#1f2933);text-align:left}' +
+    '.pk-btn small{display:block;font-weight:400;font-size:12.5px;color:var(--c-sub,#5f6b7a);margin-top:2px;line-height:1.5}' +
+    '.pk-btn.primary{background:#2f5d8a;border-color:#2f5d8a;color:#fff}.pk-btn.primary small{color:#dbe7f3}.pk-btn:disabled{opacity:.6;cursor:default}' +
+    '.pk-msg{min-height:1.4em;font-size:13px;color:#c53030;margin-top:10px}.pk-note{font-size:12px!important;color:#7a8594!important;text-align:center!important;margin-top:14px!important}.pk-note a{color:#2f5d8a}' +
+    '.pk-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--c-line,#d9e0e8);background:#fff;border-radius:999px;padding:4px 10px;font-size:12.5px;color:var(--c-sub,#5f6b7a);cursor:pointer;white-space:nowrap;font-family:inherit}' +
+    '.pk-chip .dot{width:8px;height:8px;border-radius:50%;background:#9aa5b1}.pk-chip.on .dot{background:#2f855a}' +
+    '.pk-list{max-height:min(52vh,420px);overflow:auto;border:1px solid var(--c-line,#d9e0e8);border-radius:10px;margin:10px 0;text-align:left}' +
+    '.pk-list label{display:flex;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--c-line,#d9e0e8);cursor:pointer;font-size:14px}.pk-list label:last-child{border-bottom:0}' +
+    '.pk-list .meta{margin-left:auto;font-size:12px;color:var(--c-sub,#5f6b7a);white-space:nowrap}.pk-empty{padding:18px;color:var(--c-sub,#5f6b7a);font-size:14px;text-align:center}' +
+    '.pk-row{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}.pk-row button{width:auto;display:inline-block;margin:0;text-align:center}' +
+    '.pk-place{margin-top:10px;font-size:13.5px;color:var(--c-sub,#5f6b7a)}.pk-place button{margin-left:6px;border:1px solid var(--c-line,#d9e0e8);background:#fff;border-radius:8px;padding:3px 10px;font:inherit;cursor:pointer;color:var(--c-main,#2f5d8a)}' +
+    '@media (max-width:760px){#pkChip{display:none}}';
+  function addStyle() { if ($('pkStyle')) return; var s = el('style', { id: 'pkStyle' }); s.textContent = STYLE; document.head.appendChild(s); }
+
+  function gate() {
+    addStyle();
+    if ($('pkGate')) return;
+    var g = el('div', { class: 'pk-gate', id: 'pkGate', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'pkGateTitle' });
+    var c = el('div', { class: 'pk-card' });
+    c.appendChild(el('div', { class: 'pk-mark', 'aria-hidden': 'true' }, 'PDF'));
+    c.appendChild(el('h1', { id: 'pkGateTitle' }, 'PDF工房'));
+    c.appendChild(el('p', {}, 'はじめに、ファイルの置き場所を選んでください。あとから画面の上で変えられます。'));
+    var bLocal = el('button', { class: 'pk-btn primary', id: 'pkLocal', type: 'button' });
+    bLocal.appendChild(document.createTextNode('つながずに使う'));
+    bLocal.appendChild(el('small', {}, 'PDFはこの端末の中だけで処理し、どこにも送りません。個人情報の入ったPDFはこちらで。'));
+    var bGo = el('button', { class: 'pk-btn', id: 'pkLogin', type: 'button' });
+    bGo.appendChild(document.createTextNode('Google ドライブとつなぐ'));
+    bGo.appendChild(el('small', {}, 'マイドライブの「PDF工房」フォルダから開いたり、書き出したファイルを入れたりできます。'));
+    var msg = el('div', { class: 'pk-msg', id: 'pkMsg', role: 'status' });
+    c.appendChild(bLocal); c.appendChild(bGo); c.appendChild(msg);
+    var note = el('p', { class: 'pk-note' }, 'つないだときも、PDF工房が読み書きするのは「PDF工房」フォルダの中のファイルだけです。');
+    note.appendChild(el('br'));
+    note.appendChild(el('a', { href: 'privacy.html', target: '_blank', rel: 'noopener' }, 'プライバシーポリシー'));
+    c.appendChild(note);
+    g.appendChild(c); document.body.appendChild(g);
+    bLocal.focus();
+    bLocal.onclick = function () { lsSet(LS_MODE, 'local'); lsSet(LS_TARGET, 'device'); g.remove(); render(); };
+    bGo.onclick = function () {
+      bGo.disabled = bLocal.disabled = true; msg.style.color = '#5f6b7a'; msg.textContent = 'ログインの窓を開いています…';
+      connect().then(function () { g.remove(); lsSet(LS_TARGET, 'drive'); toast('Google ドライブとつなぎました'); }, function (e) {
+        bGo.disabled = bLocal.disabled = false; msg.style.color = '#c53030'; msg.textContent = e.message;
+      });
+    };
+  }
+
+  /** 上の帯の、つながりの印 */
+  function render() {
+    addStyle();
+    var bar = document.querySelector('header .actions') || document.querySelector('header');
+    var chip = $('pkChip');
+    if (!chip && bar) {
+      chip = el('button', { type: 'button', class: 'pk-chip', id: 'pkChip' });
+      bar.insertBefore(chip, bar.firstChild);
+      chip.onclick = openPlace;
+    }
+    if (chip) {
+      var on = connected();
+      chip.className = 'pk-chip' + (on ? ' on' : '');
+      chip.innerHTML = '';
+      chip.appendChild(el('span', { class: 'dot', 'aria-hidden': 'true' }));
+      chip.appendChild(el('span', { class: 't' }, on ? 'ドライブとつないでいます' : (mode() === 'drive' ? 'ドライブ：つなぎ直す' : 'この端末だけ')));
+      chip.title = on ? ('Google ドライブ「PDF工房」とつないでいます' + (user && user.emailAddress ? '（' + user.emailAddress + '）' : '')) : 'ファイルの置き場所を変える';
+      chip.setAttribute('aria-label', chip.title);
+    }
+    var safe = document.querySelector('#empty .safe');
+    if (safe) safe.textContent = connected() ? 'ドライブとつないでいます。開いたPDFの処理はこの端末の中で行い、ドライブとは選んだファイルだけをやりとりします。' : 'ファイルはこの端末の中で処理し、どこにも送りません。';
+    var place = $('pkPlace');
+    if (!place && safe) {
+      place = el('div', { class: 'pk-place', id: 'pkPlace' });
+      safe.parentNode.insertBefore(place, safe.nextSibling);
+    }
+    if (place) {
+      place.innerHTML = '';
+      place.appendChild(document.createTextNode('置き場所：' + (connected() ? 'Google ドライブ「PDF工房」' : (mode() === 'drive' ? 'Google ドライブ（つなぎ直しが必要）' : 'この端末だけ'))));
+      var bc = el('button', { type: 'button' }, '変える'); bc.onclick = openPlace; place.appendChild(bc);
+    }
+    var b = $('pkOpenDrive');
+    if (!b) {
+      var b2 = $('btnOpen2');
+      if (b2) { b = el('button', { type: 'button', class: 'btn-lg', id: 'pkOpenDrive' }, 'ドライブから開く'); b.style.marginLeft = '8px'; b2.parentNode.insertBefore(b, b2.nextSibling); b.onclick = openFromDrive; }
+    }
+    if (b) b.hidden = mode() !== 'drive';
+    exportRow();
+  }
+
+  /** 置き場所を変える小窓 */
+  function openPlace() {
+    var on = connected();
+    dialog(function (c, close) {
+      c.appendChild(el('h2', {}, 'ファイルの置き場所'));
+      c.appendChild(el('p', {}, on ? ('Google ドライブの「PDF工房」フォルダとつないでいます' + (user && user.emailAddress ? '（' + user.emailAddress + '）' : '') + '。') : 'いまは、この端末の中だけで使っています。PDFはどこにも送りません。'));
+      var bOpen = el('button', { type: 'button', class: 'pk-btn' }, 'ドライブから開く');
+      var bConn = el('button', { type: 'button', class: 'pk-btn' + (on ? '' : ' primary') }, on ? 'つながずに使う（ドライブを切る）' : 'Google ドライブとつなぐ');
+      var msg = el('div', { class: 'pk-msg', role: 'status' });
+      if (on || mode() === 'drive') c.appendChild(bOpen);
+      c.appendChild(bConn); c.appendChild(msg);
+      var row = el('div', { class: 'pk-row' }); var bClose = el('button', { type: 'button', class: 'pk-btn' }, '閉じる'); row.appendChild(bClose); c.appendChild(row);
+      bClose.onclick = close;
+      bOpen.onclick = function () { close(); openFromDrive(); };
+      bConn.onclick = function () {
+        if (on) { disconnect(); toast('ドライブを切りました。この端末の中だけで使います'); close(); return; }
+        bConn.disabled = true; msg.style.color = '#5f6b7a'; msg.textContent = 'ログインの窓を開いています…';
+        connect().then(function () { lsSet(LS_TARGET, 'drive'); toast('Google ドライブとつなぎました'); close(); }, function (e) { bConn.disabled = false; msg.style.color = '#c53030'; msg.textContent = e.message; });
+      };
+    });
+  }
+
+  function dialog(fill) {
+    addStyle();
+    var g = el('div', { class: 'pk-gate', role: 'dialog', 'aria-modal': 'true' });
+    g.style.background = 'rgba(16,24,40,.35)';
+    var c = el('div', { class: 'pk-card' });
+    c.style.textAlign = 'left';
+    g.appendChild(c); document.body.appendChild(g);
+    function close() { g.remove(); document.removeEventListener('keydown', onKey, true); }
+    function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
+    document.addEventListener('keydown', onKey, true);
+    g.addEventListener('click', function (e) { if (e.target === g) close(); });
+    fill(c, close);
+    var f = c.querySelector('button'); if (f) f.focus();
+  }
+
+  function size(n) { n = Number(n) || 0; return n > 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB'; }
+  function day(s) { var d = new Date(s); return isNaN(d) ? '' : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }
+
+  /** ドライブの「PDF工房」フォルダから選んで開く */
+  function openFromDrive() {
+    var ready = connected() ? Promise.resolve() : connect();
+    dialog(function (c, close) {
+      c.appendChild(el('h2', {}, 'ドライブから開く'));
+      c.appendChild(el('p', {}, 'マイドライブの「PDF工房」フォルダの中のファイルです。ほかの場所のPDFは、そのフォルダに入れてから開いてください。'));
+      var box = el('div', { class: 'pk-list' }); box.appendChild(el('div', { class: 'pk-empty' }, '読み込んでいます…'));
+      c.appendChild(box);
+      var msg = el('div', { class: 'pk-msg', role: 'status' }); c.appendChild(msg);
+      var row = el('div', { class: 'pk-row' });
+      var bNo = el('button', { type: 'button', class: 'pk-btn' }, 'やめる');
+      var bGo = el('button', { type: 'button', class: 'pk-btn primary' }, '開く'); bGo.disabled = true;
+      row.appendChild(bNo); row.appendChild(bGo); c.appendChild(row);
+      bNo.onclick = close;
+      var files = [];
+      ready.then(list).then(function (fs) {
+        files = fs; box.innerHTML = '';
+        if (!fs.length) { box.appendChild(el('div', { class: 'pk-empty' }, 'まだファイルがありません。書き出すときに保存先を「ドライブ」にすると、ここに入ります。')); return; }
+        fs.forEach(function (f, i) {
+          var lb = el('label'); var cb = el('input', { type: 'checkbox', 'data-i': String(i) });
+          lb.appendChild(cb); lb.appendChild(el('span', {}, f.name)); lb.appendChild(el('span', { class: 'meta' }, day(f.modifiedTime) + '　' + size(f.size)));
+          box.appendChild(lb);
+          cb.onchange = function () { bGo.disabled = !box.querySelector('input:checked'); };
+        });
+      }).catch(function (e) { box.innerHTML = ''; box.appendChild(el('div', { class: 'pk-empty' }, '一覧を読めませんでした')); msg.textContent = e.message; render(); });
+      bGo.onclick = function () {
+        var picked = Array.prototype.map.call(box.querySelectorAll('input:checked'), function (x) { return files[Number(x.getAttribute('data-i'))]; });
+        bGo.disabled = true; msg.style.color = '#5f6b7a'; msg.textContent = 'ドライブから受け取っています…';
+        Promise.all(picked.map(fetchFile)).then(function (fl) { close(); return window.__pdfApp.openFiles(fl); })
+          .catch(function (e) { bGo.disabled = false; msg.style.color = '#c53030'; msg.textContent = e.message; render(); });
+      };
+    });
+  }
+
+  /** 書き出しの画面に「保存先」を足す */
+  function exportRow() {
+    var dlg = document.querySelector('#exportModal .dlg');
+    if (!dlg) return;
+    var row = $('pkExTarget');
+    if (!row) {
+      row = el('div', { class: 'row', id: 'pkExTarget' });
+      row.appendChild(el('div', { class: 'lbl' }, '保存先'));
+      var seg = el('div', { class: 'seg' });
+      seg.innerHTML = '<input type="radio" name="pkTarget" id="pkTDevice" value="device"><label for="pkTDevice">この端末（ダウンロード）</label><input type="radio" name="pkTarget" id="pkTDrive" value="drive"><label for="pkTDrive">ドライブ「PDF工房」</label>';
+      row.appendChild(seg);
+      var note = el('div', { class: 'note', id: 'pkExNote' }); row.appendChild(note);
+      var nameRow = $('exName') && $('exName').closest('.row');
+      if (nameRow) nameRow.parentNode.insertBefore(row, nameRow.nextSibling);
+      $('pkTDevice').onchange = function () { lsSet(LS_TARGET, 'device'); exportRow(); };
+      $('pkTDrive').onchange = function () {
+        if (connected()) { lsSet(LS_TARGET, 'drive'); exportRow(); return; }
+        $('pkExNote').textContent = 'ログインの窓を開いています…';
+        connect().then(function () { lsSet(LS_TARGET, 'drive'); exportRow(); }, function (e) { lsSet(LS_TARGET, 'device'); exportRow(); $('pkExNote').textContent = e.message; });
+      };
+    }
+    row.hidden = mode() !== 'drive';
+    var t = target();
+    $('pkTDevice').checked = t === 'device'; $('pkTDrive').checked = t === 'drive';
+    if (!$('pkExNote').textContent || /ログインの窓/.test($('pkExNote').textContent)) $('pkExNote').textContent = t === 'drive' ? 'マイドライブの「PDF工房」フォルダに入れます。' : '';
+  }
+  function target() { return mode() === 'drive' && connected() && lsGet(LS_TARGET) !== 'device' ? 'drive' : 'device'; }
+
+  window.PKDrive = {
+    /** 書き出したファイルをドライブに入れるときは true を返す（js.html の download が使う） */
+    wants: function () { return target() === 'drive'; },
+    save: function (blob, filename) {
+      return save(blob, filename).then(function () { return true; },
+        function (e) { toast(e.message + '。この端末に保存するときは、保存先を「この端末」にしてください。', true); render(); return false; });
+    },
+    connected: connected, connect: connect, openFromDrive: openFromDrive, render: render
+  };
+
+  function start() {
+    if (!mode()) gate();
+    render();
+    var ex = $('btnExport');
+    if (ex) ex.addEventListener('click', function () { setTimeout(exportRow, 0); });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+</script>
