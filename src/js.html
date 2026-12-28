@@ -159,6 +159,32 @@
     hide: function () { $('busyModal').hidden = true; }
   };
 
+  /* ---------- 日本語の字の対応表（CMap） ----------
+   * PDFに字体が入っていない日本語の字（帳票に多い）は、字の番号から字を引く表がないと描けない。
+   * 1ファイル版・GitHub版は、日本語の表をページの中に持っている（id="pdfCMaps"）。
+   * それ以外の表と、GAS版は、pdf.js と同じ置き場所（jsDelivr）から読む。 */
+  var CMAP_URL = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/';
+  var CMAP_BOX = document.getElementById('pdfCMaps'), CMAP_DATA = null;
+  function cmapData() {
+    if (CMAP_DATA) return CMAP_DATA;
+    CMAP_DATA = {};
+    if (CMAP_BOX) { try { CMAP_DATA = JSON.parse(CMAP_BOX.textContent); } catch (e) { CMAP_DATA = {}; } }
+    return CMAP_DATA;
+  }
+  function b64bytes(b) { var s = atob(b), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+  function PKCMapReader() {}
+  PKCMapReader.prototype.fetch = function (o) {
+    var name = o && o.name;
+    if (!name || !/^[\w.+-]+$/.test(name)) return Promise.reject(new Error('CMap の名前がおかしい'));
+    var d = cmapData()[name];
+    if (d) return Promise.resolve({ cMapData: b64bytes(d), compressionType: 1 });
+    if (window.PDF_OFFLINE && !window.PDF_PAGES) return Promise.reject(new Error('この版にない CMap: ' + name));
+    return fetch(CMAP_URL + name + '.bcmap').then(function (r) {
+      if (!r.ok) throw new Error('CMap を読めません: ' + name);
+      return r.arrayBuffer();
+    }).then(function (b) { return { cMapData: new Uint8Array(b), compressionType: 1 }; });
+  };
+
   /* ---------- PDF.js の準備（worker が使えなければ画面側で動かす） ---------- */
   // イントラ用の1ファイル版では、worker の中身をページの中に持っている（id="pdfWorkerSrc"）
   var INLINE_WORKER = document.getElementById('pdfWorkerSrc');
@@ -280,7 +306,7 @@
     return readBytes(f).then(function (buf) {
       var bytes = new Uint8Array(buf);
       var src = { id: 's' + (srcN++), name: f.name, kind: 'pdf', bytes: bytes, color: FILE_COLORS[(srcN - 2) % FILE_COLORS.length], encrypted: false };
-      var task = pdfjsLib.getDocument({ data: bytes.slice(0), isEvalSupported: false });
+      var task = pdfjsLib.getDocument({ data: bytes.slice(0), isEvalSupported: false, CMapReaderFactory: PKCMapReader, cMapUrl: CMAP_URL, cMapPacked: true, useWorkerFetch: false });
       var tries = 0;
       task.onPassword = function (update, reason) {
         src.encrypted = true;

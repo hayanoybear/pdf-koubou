@@ -35,6 +35,21 @@ def safe_script(code):
     return code.replace('</script', '<\\/script').replace('<!--', '<\\!--').replace('\ufffd', '\\uFFFD')
 
 
+# 日本語の字の対応表（CMap）。字体の入っていない日本語のPDFを描くのに要る
+CMAP_JA = re.compile(r'^(UniJIS|UniJISX|UniJISPro|Adobe-Japan1|90ms-RKSJ|90msp-RKSJ|90pv-RKSJ|83pv-RKSJ|78ms-RKSJ|78-RKSJ|78-EUC|78-|Add-RKSJ|Add-|Ext-RKSJ|Ext-|EUC-|RKSJ-|H$|V$|Hankaku|Hiragana|Katakana|Roman|NWP-|WP-Symbol)')
+
+
+def cmaps_json():
+    import base64, json
+    d = os.path.join(NM, 'pdfjs-dist', 'cmaps')
+    out = {}
+    for f in sorted(os.listdir(d)):
+        if f.endswith('.bcmap') and CMAP_JA.match(f[:-6]):
+            with open(os.path.join(d, f), 'rb') as fh:
+                out[f[:-6]] = base64.b64encode(fh.read()).decode('ascii')
+    return json.dumps(out, separators=(',', ':'))
+
+
 def single_file(version, preview, pages=False, client_id=''):
     html = read(os.path.join(SRC, 'index.html'))
     html = html.replace("<?!= include_('css'); ?>", read(os.path.join(SRC, 'css.html')))
@@ -49,6 +64,7 @@ def single_file(version, preview, pages=False, client_id=''):
         if n != 1:
             sys.exit('部品の場所が見つかりません: ' + url)
     worker = '<script type="text/plain" id="pdfWorkerSrc">' + safe_script(read(os.path.join(NM, WORKER))) + '</script>\n'
+    worker += '<script type="application/json" id="pdfCMaps">' + cmaps_json() + '</script>\n'
     flags = '<script>window.PDF_OFFLINE=true;window.PDF_VERSION=' + repr(version) + ';' + ('window.PDF_PREVIEW=true;' if preview else '') + ('window.PDF_PAGES=true;window.PDF_CLIENT_ID=' + repr(client_id) + ';' if pages else '') + '</script>\n'
     html = html.replace('<script>/* pdfjs-dist', flags + worker + '<script>/* pdfjs-dist', 1)
     html = html.replace('<base target="_top">\n', '')
