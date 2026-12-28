@@ -10,6 +10,16 @@
   var A4 = [595.28, 841.89];
   var COLORS = ['#e53935', '#1e88e5', '#fbc02d', '#43a047', '#e8833a', '#2f5d8a', '#1f2933', '#ffffff'];
   var FILE_COLORS = ['#2f5d8a', '#e8833a', '#43a047', '#8e44ad', '#c0392b', '#16a085', '#7f8c8d', '#d4ac0d'];
+  /* 書類の印：公文書・会議資料・証拠書類の上の余白に付ける印。{n} は番号、{m} は枝番 */
+  var DOCMARKS = [
+    { name: '写し・控え', items: [
+      { tpl: '写', frame: 'circle', label: '写（丸囲み）' }, { tpl: '写し', frame: 'square' }, { tpl: '控', frame: 'circle', label: '控（丸囲み）' }, { tpl: '原本', frame: 'square' }] },
+    { name: '資料・別紙', items: [
+      { tpl: '資料{n}', frame: 'square' }, { tpl: '参考資料{n}', frame: 'square' }, { tpl: '（参考{n}）', frame: 'none' }, { tpl: '（参考）', frame: 'none' },
+      { tpl: '別紙{n}', frame: 'square' }, { tpl: '別紙', frame: 'square' }, { tpl: '別添{n}', frame: 'square' }, { tpl: '添付資料{n}', frame: 'square' }, { tpl: '添付', frame: 'square' }] },
+    { name: '証拠（号証）', items: [
+      { tpl: '甲第{n}号証', frame: 'none' }, { tpl: '乙第{n}号証', frame: 'none' }, { tpl: '甲第{n}号証の{m}', frame: 'none' }, { tpl: '乙第{n}号証の{m}', frame: 'none' }] }
+  ];
   var STAMPS = ['ここをクリック', '必須入力', '社外秘', '取扱注意', '回覧', '確認済', '要確認', '見本', '複製禁止', '済'];
   var QUALITY = { normal: { dpi: 200, q: 0.9 }, light: { dpi: 150, q: 0.82 }, lighter: { dpi: 100, q: 0.75 } };
 
@@ -93,6 +103,7 @@
     retext: { font: 'auto' },
     box: { color: '#e53935', width: 3, dash: false },
     stamp: { color: '#e53935', size: 16, text: 'ここをクリック', shape: 'rect', font: 'ui', bold: true, top: '', date: '' },
+    docmark: { color: '#1f2933', size: 14, tpl: '資料{n}', frame: 'square', font: 'gothic', bold: false, no: 1, sub: 1, digits: 'zen', pos: 'tr' },
     mark: { color: '#1f2933', shape: 'check', size: 14, width: 2 },
     spot: { dark: 0.55 },
     mask: { kind: 'black' },
@@ -108,6 +119,7 @@
     { id: 'mark', key: 'c', name: 'チェック', svg: '<path d="m4 12 5 5L20 6"/>' },
     { id: 'sign', key: 'w', name: '署名', svg: '<path d="M3 17c3-6 5-11 6-11s-1 9 1 9 3-5 4-5 0 4 2 4 3-2 5-2"/><path d="M3 21h18"/>' },
     { id: 'stamp', key: 's', name: 'スタンプ', svg: '<rect x="3" y="7" width="18" height="10" rx="3"/><path d="M7 12h10"/>' },
+    { id: 'docmark', key: 'o', name: '書類の印', svg: '<circle cx="12" cy="12" r="8.5"/><path d="M8 9h8M12 9v7.5M9 12.8h6"/>' },
     { id: 'mask', key: 'k', name: '黒塗り', svg: '<rect x="3" y="8" width="18" height="8" rx="1" fill="currentColor" stroke="none"/>' },
     { sep: true },
     { id: 'marker', key: 'h', name: 'マーカー', svg: '<rect x="3" y="9" width="18" height="7" rx="1" fill="currentColor" opacity=".35" stroke="none"/><path d="M3 18h18"/>' },
@@ -580,6 +592,7 @@
       case 'retext': tb = textBox(a.text, a.size, a);
         return { x: Math.min(a.cx, a.x), y: Math.min(a.cy, a.y), w: Math.max(a.cx + a.cw, a.x + tb.w) - Math.min(a.cx, a.x), h: Math.max(a.cy + a.ch, a.y + tb.h) - Math.min(a.cy, a.y) };
       case 'stamp':
+        if (a.shape === 'doc') return docBounds(a);
         if (a.shape === 'seal' || a.shape === 'dateseal') { var r = sealRadius(a); return { x: a.x - r, y: a.y - r, w: r * 2, h: r * 2 }; }
         tb = textBox(a.text, a.size, a); pad = a.size * 0.6;
         return { x: a.x - tb.w / 2 - pad, y: a.y - tb.h / 2 - pad * 0.6, w: tb.w + pad * 2, h: tb.h + pad * 1.2 };
@@ -724,6 +737,7 @@
         });
         ctx.restore(); break;
       case 'stamp':
+        if (a.shape === 'doc') { drawDocMark(ctx, a); break; }
         if (a.shape === 'seal' || a.shape === 'dateseal') { drawSeal(ctx, a); break; }
         var b = annBounds(a); tb = textBox(a.text, a.size, a);
         ctx.save(); ctx.fillStyle = 'rgba(255,255,255,.88)'; ctx.strokeStyle = a.color; ctx.lineWidth = Math.max(1.5, a.size * 0.13);
@@ -746,6 +760,100 @@
         if (im.complete && im.naturalWidth) ctx.drawImage(im, a.x, a.y, a.w, a.h);
         break;
     }
+  }
+
+  // 書類の印（写・資料番号・号証など）。枠は なし／四角／丸
+  function docBounds(a) {
+    var tb = textBox(a.text, a.size, a), pad;
+    if (a.frame === 'circle') { var r = Math.max(tb.w, a.size) / 2 + a.size * 0.38; return { x: a.x - r, y: a.y - r, w: r * 2, h: r * 2 }; }
+    pad = a.frame === 'square' ? a.size * 0.45 : a.size * 0.18;
+    return { x: a.x - tb.w / 2 - pad, y: a.y - tb.h / 2 - pad * 0.7, w: tb.w + pad * 2, h: tb.h + pad * 1.4 };
+  }
+  function drawDocMark(ctx, a) {
+    var b = docBounds(a), tb = textBox(a.text, a.size, a), col = a.color === '#ffffff' ? '#1f2933' : a.color, lw = Math.max(0.8, a.size * 0.075);
+    ctx.save(); ctx.strokeStyle = ctx.fillStyle = col; ctx.lineWidth = lw;
+    if (a.frame === 'square') ctx.strokeRect(b.x + lw / 2, b.y + lw / 2, b.w - lw, b.h - lw);
+    else if (a.frame === 'circle') { ctx.beginPath(); ctx.arc(a.x, a.y, b.w / 2 - lw / 2, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.font = fontStr(a, a.size); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    tb.lines.forEach(function (l, k) { ctx.fillText(l, a.x, a.y + (k - (tb.lines.length - 1) / 2) * a.size * 1.3 + a.size * 0.04); });
+    ctx.restore();
+  }
+  function zenNum(n, digits) { var t = String(n); return digits === 'han' ? t : t.replace(/[0-9]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0xFEE0); }); }
+  function docText(st, n, m) {
+    return String(st.tpl || '').replace('{n}', zenNum(n == null ? st.no : n, st.digits)).replace('{m}', zenNum(m == null ? st.sub : m, st.digits));
+  }
+  function docItem(tpl) { var r = null; DOCMARKS.forEach(function (g) { g.items.forEach(function (it) { if (it.tpl === tpl) r = it; }); }); return r; }
+  function newDocAnn(st, text, x, y) {
+    return { t: 'stamp', shape: 'doc', frame: st.frame, x: x, y: y, text: text, color: st.color, size: st.size, font: st.font, bold: st.bold };
+  }
+  // 上の余白の決まった所（左上・中央・右上）へ寄せる
+  function placeTop(pg, a, pos) {
+    var d = dispSize(pg), b = docBounds(a), mx = Math.max(18, d[0] * 0.05), my = Math.max(14, d[1] * 0.025);
+    var cx = pos === 'tl' ? mx + b.w / 2 : pos === 'tc' ? d[0] / 2 : d[0] - mx - b.w / 2;
+    a.x = cx; a.y = my + b.h / 2;
+    // 同じ所に印があれば、重ならないよう横にずらす（右上なら左へ、左上と中央なら右へ）
+    var dir = pos === 'tr' ? -1 : 1;
+    for (var k = 0; k < 12; k++) {
+      var mb = docBounds(a), hitB = null;
+      pg.ann.forEach(function (o) { if (o === a || o.t !== 'stamp' || o.shape !== 'doc') return; var ob = docBounds(o); if (mb.x < ob.x + ob.w && mb.x + mb.w > ob.x && mb.y < ob.y + ob.h && mb.y + mb.h > ob.y) hitB = ob; });
+      if (!hitB) break;
+      a.x = dir < 0 ? hitB.x - 6 - mb.w / 2 : hitB.x + hitB.w + 6 + mb.w / 2;
+    }
+  }
+  // 置いたら番号を1つ進める（枝番のあるものは枝番を進める）
+  function docAdvance(st) {
+    if (/\{m\}/.test(st.tpl)) st.sub = (Number(st.sub) || 1) + 1;
+    else if (/\{n\}/.test(st.tpl)) st.no = (Number(st.no) || 1) + 1;
+  }
+  function placeDocmark(pg, p) {
+    var st = STYLE.docmark; pushUndo();
+    var a = addAnn(pg, newDocAnn(st, docText(st), p ? p[0] : 0, p ? p[1] : 0));
+    if (!p) placeTop(pg, a, st.pos);
+    S.selAnn = null; // 続けて次の印を選べるよう、設定は印の一覧のままにする
+    docAdvance(st); saveStyle(); afterChange();
+    toast('「' + a.text + '」を置きました' + (/\{[nm]\}/.test(st.tpl) ? '。次は「' + docText(st) + '」です' : ''));
+  }
+  function docmarkAll(mode) {
+    var st = STYLE.docmark; if (!S.pages.length) return;
+    pushUndo();
+    var cnt = 0, seen = {}, n = Number(st.no) || 1;
+    S.pages.forEach(function (pg) {
+      var text;
+      if (mode === 'perFile') { if (seen[pg.src]) return; seen[pg.src] = true; text = docText(st, n++, st.sub); }
+      else text = docText(st);
+      var a = newDocAnn(st, text, 0, 0); a.id = nid('a'); placeTop(pg, a, st.pos); pg.ann.push(a); delete thumbCache[pg.uid]; cnt++;
+    });
+    if (mode === 'perFile') st.no = n; else docAdvance(st);
+    saveStyle(); S.selAnn = null; renderThumbs(); afterChange();
+    toast(mode === 'perFile' ? cnt + 'つのファイルの1ページ目に、番号を進めながら置きました' : cnt + 'ページすべてに置きました');
+  }
+  function docmarkHtml(st) {
+    var h = '<div class="grp"><div class="lbl">印を選ぶ</div>';
+    DOCMARKS.forEach(function (g) {
+      h += '<div class="dm-h">' + g.name + '</div><div class="stamps dm">';
+      g.items.forEach(function (it) {
+        var shown = it.label || docText({ tpl: it.tpl, no: 1, sub: 1, digits: st.digits });
+        h += '<button type="button" data-dm="' + escAttr(it.tpl) + '" class="' + (st.tpl === it.tpl ? 'is-on' : '') + '">' + escAttr(shown) + '</button>';
+      });
+      h += '</div>';
+    });
+    h += '<div class="lbl" style="margin-top:10px">自分で文字を入れる（{n}で番号）</div><input type="text" id="dmTpl" data-dmf="tpl" maxlength="30" value="' + escAttr(st.tpl || '') + '"></div>';
+    var hasN = /\{n\}/.test(st.tpl), hasM = /\{m\}/.test(st.tpl);
+    if (hasN || hasM) {
+      h += '<div class="grp dm-nums">';
+      if (hasN) h += '<label><span class="lbl">番号</span><input type="number" min="1" max="999" data-dmf="no" value="' + (Number(st.no) || 1) + '"></label>';
+      if (hasM) h += '<label><span class="lbl">枝番</span><input type="number" min="1" max="999" data-dmf="sub" value="' + (Number(st.sub) || 1) + '"></label>';
+      h += '</div>' + segRow('数字', 'digits', [['zen', '全角（１）'], ['han', '半角（1）']], st.digits || 'zen');
+    }
+    h += '<div class="grp"><div class="lbl">次に置く印</div><div class="dm-prev">' + escAttr(docText(st)) + '</div></div>';
+    h += segRow('枠', 'frame', [['none', 'なし'], ['square', '四角'], ['circle', '丸']], st.frame || 'none');
+    h += segRow('置く所', 'pos', [['tl', '左上'], ['tc', '中央'], ['tr', '右上']], st.pos || 'tr');
+    h += '<div class="grp act"><button type="button" data-act="dmHere" class="btn-primary">このページの' + ({ tl: '左上', tc: '上の中央', tr: '右上' }[st.pos || 'tr']) + 'に置く</button>';
+    if (S.pages.length > 1) h += '<button type="button" data-act="dmAll">全ページの同じ所に置く</button>';
+    var nsrc = {}; S.pages.forEach(function (x) { nsrc[x.src] = 1; });
+    if (hasN && !hasM && Object.keys(nsrc).length > 1) h += '<button type="button" data-act="dmPerFile">ファイルごとに番号を進めて置く（各ファイルの1ページ目）</button>';
+    h += '<div class="note">ページをクリック（タップ）した所にも置けます。置いた後は、つかんで動かせます。文字はダブルクリックで直せます。</div></div>';
+    return h;
   }
 
   // 丸い印と日付印
@@ -1200,6 +1308,7 @@
       }
     }
     if (t === 'pin') { pushUndo(); st = STYLE.pin; addAnn(pg, { t: 'pin', x: p[0], y: p[1], n: nextPinNo(pg), color: st.color, size: st.size }); afterChange(); return; }
+    if (t === 'docmark') { placeDocmark(pg, p); return; }
     if (t === 'stamp') {
       pushUndo(); st = STYLE.stamp;
       var sa2 = addAnn(pg, { t: 'stamp', x: p[0], y: p[1], text: st.text, color: st.color, size: st.size, shape: st.shape || 'rect', font: st.font, bold: st.bold, top: st.top || '', date: st.date || (st.shape === 'dateseal' ? todayShort() : '') });
@@ -1755,7 +1864,7 @@
   // タッチでは、続けて押したときに click が来ないことがあるので、指が離れた時点でも切り替える
   $('tools').addEventListener('pointerup', function (e) { if (e.pointerType === 'mouse') return; var b = e.target.closest('.tool'); if (b) pressTool(b.dataset.tool); });
 
-  var NAMES = { sign: '署名', mark: 'チェック・丸囲み', pin: '番号ピン', callout: '引き出し線', arrow: '矢印', marker: 'マーカー', text: '文字', retext: '文字の書き換え', box: '枠', stamp: 'スタンプ', spot: 'スポットライト', mask: '黒塗り・ぼかし', pen: 'ペン', image: '画像' };
+  var NAMES = { sign: '署名', mark: 'チェック・丸囲み', pin: '番号ピン', callout: '引き出し線', arrow: '矢印', marker: 'マーカー', text: '文字', retext: '文字の書き換え', box: '枠', stamp: 'スタンプ', docmark: '書類の印', spot: 'スポットライト', mask: '黒塗り・ぼかし', pen: 'ペン', image: '画像' };
   var HELP = {
     select: '注記をクリックで選び、ドラッグで動かします。角の丸で大きさを変えます。文字はダブルクリックで直せます。',
     pin: 'クリックした所に番号を置きます。番号は1つずつ増えます。',
@@ -1766,6 +1875,7 @@
     retext: '書き換えたい文字の上をクリックすると、その行を同じ字体で書き直せます。書き出すと、そのページは画像になり、元の字はファイルに残りません（ほかの字と書き直した字は検索できます）。',
     box: 'ドラッグで囲みます。',
     stamp: '形と文字を選んで、クリックした所に置きます。丸印・日付印も作れます。',
+    docmark: '「写」や「資料１」「甲第１号証」など、書類の上の余白に付ける印です。選んでから「このページの右上に置く」を押すか、ページを押した所に置きます。番号は置くたびに1つ進みます。',
     mark: 'タップ（クリック）した所に✓や✕を付けます。「丸で囲む」は、なぞった所を楕円で囲みます。申請書の選択肢に使えます。',
     spot: 'ドラッグで囲んだ所だけを明るく残します。',
     mask: 'ドラッグで隠します。書き出すと、そのページは画像になり、隠した文字は残りません。',
@@ -1784,21 +1894,25 @@
     if (kind === 'text' && !a) h += matchInfoHtml();
     if (a && (a.t === 'text' || a.t === 'retext') && a.srcFont) h += '<div class="grp"><div class="note">' + (/^(Type3|PKText)/.test(a.srcFont) ? '元の字体：分かりません（画像にしたページの字のため）。近い字体で書きます。' : '元の字体名：' + escAttr(a.srcFont)) + '</div></div>';
     if (a && (a.t === 'text' || a.t === 'retext')) h += missingNoteHtml(a);
-    if (/^(text|retext|callout|stamp)$/.test(kind)) h += fontRow(kind, st, !a && (kind === 'text' || kind === 'retext'));
-    if (/^(text|retext|callout|stamp)$/.test(kind) && !(kind === 'retext' && !a)) h += segRow('太さ', 'bold', [['true', '太字'], ['false', 'ふつう']], String(st.bold !== false));
+    if (kind === 'docmark') h += docmarkHtml(st);
+    if (/^(text|retext|callout|stamp|docmark)$/.test(kind)) h += fontRow(kind, st, !a && (kind === 'text' || kind === 'retext'));
+    if (/^(text|retext|callout|stamp|docmark)$/.test(kind) && !(kind === 'retext' && !a)) h += segRow('太さ', 'bold', [['true', '太字'], ['false', 'ふつう']], String(st.bold !== false));
     if (kind === 'mark') h += segRow('形', 'shape', [['check', '✓ チェック'], ['cross', '✕ バツ'], ['ring', '○ 丸で囲む'], ['dot', '● 黒丸']], st.shape || 'check');
-    if (/^(pin|callout|arrow|text|retext|box|stamp|pen|marker|mark)$/.test(kind) && !(kind === 'retext' && !a)) {
+    if (/^(pin|callout|arrow|text|retext|box|stamp|docmark|pen|marker|mark)$/.test(kind) && !(kind === 'retext' && !a)) {
       h += '<div class="grp"><div class="lbl">色</div><div class="swatches" data-prop="color">';
       COLORS.forEach(function (c) { h += '<button type="button" data-v="' + c + '" title="' + c + '" style="background:' + c + '" class="' + (String(st.color).toLowerCase() === c ? 'is-on' : '') + '"></button>'; });
       h += '<input type="color" data-prop="color" value="' + (st.color || '#e53935') + '" title="ほかの色"></div></div>';
     }
     if (/^(arrow|box|pen|callout|mark)$/.test(kind)) h += rangeRow('線の太さ', 'width', st.width, 1, 12, 1);
-    if (/^(pin|callout|text|stamp)$/.test(kind) || (kind === 'retext' && a) || (kind === 'mark' && !a)) h += rangeRow('大きさ', 'size', st.size, 4, 72, 0.5, 'pt');
+    if (/^(pin|callout|text|stamp|docmark)$/.test(kind) || (kind === 'retext' && a) || (kind === 'mark' && !a)) h += rangeRow('大きさ', 'size', st.size, 4, 72, 0.5, 'pt');
     if (kind === 'box') h += segRow('線', 'dash', [['false', '実線'], ['true', '破線']], String(!!st.dash));
     if (kind === 'text') h += segRow('見た目', 'look', [['outline', '白縁'], ['box', '白地'], ['plain', 'そのまま']], st.look);
     if (kind === 'spot') h += rangeRow('まわりの暗さ', 'dark', Math.round((st.dark || 0.55) * 100), 15, 90, 5, '%');
     if (kind === 'mask') h += segRow('隠し方', 'kind', [['black', '黒塗り'], ['white', '白塗り'], ['mosaic', 'モザイク'], ['blur', 'すりガラス']], st.kind);
-    if (kind === 'stamp') {
+    if (kind === 'stamp' && st.shape === 'doc') {
+      h += segRow('枠', 'frame', [['none', 'なし'], ['square', '四角'], ['circle', '丸']], st.frame || 'none');
+      h += '<div class="grp"><div class="lbl">文字</div><input type="text" id="stampText" data-field="text" maxlength="30" value="' + escAttr(st.text || '') + '"></div>';
+    } else if (kind === 'stamp') {
       var shape = st.shape || 'rect';
       h += segRow('形', 'shape', [['rect', '文字の札'], ['seal', '丸印'], ['dateseal', '日付印']], shape);
       if (shape === 'rect') {
@@ -1831,7 +1945,7 @@
       h += '</div>';
     }
     h += '<div class="grp keys"><div class="lbl">キーの操作</div>' +
-      '<kbd>V</kbd> 選ぶ <kbd>T</kbd> 文字 <kbd>R</kbd> 書き換え <kbd>C</kbd> チェック <kbd>W</kbd> 署名 <kbd>S</kbd> スタンプ <kbd>K</kbd> 黒塗り <kbd>H</kbd> マーカー <kbd>B</kbd> 枠 <kbd>A</kbd> 矢印 <kbd>L</kbd> 引き出し <kbd>1</kbd> 番号 <kbd>D</kbd> ペン <kbd>I</kbd> 画像 <kbd>G</kbd> スポット<br>' +
+      '<kbd>V</kbd> 選ぶ <kbd>T</kbd> 文字 <kbd>R</kbd> 書き換え <kbd>C</kbd> チェック <kbd>W</kbd> 署名 <kbd>S</kbd> スタンプ <kbd>O</kbd> 書類の印 <kbd>K</kbd> 黒塗り <kbd>H</kbd> マーカー <kbd>B</kbd> 枠 <kbd>A</kbd> 矢印 <kbd>L</kbd> 引き出し <kbd>1</kbd> 番号 <kbd>D</kbd> ペン <kbd>I</kbd> 画像 <kbd>G</kbd> スポット<br>' +
       '<kbd>←</kbd><kbd>→</kbd> ページ <kbd>Delete</kbd> 消す <kbd>Esc</kbd> 選ぶに戻る<br><kbd>Ctrl</kbd>+<kbd>Z</kbd> 戻す <kbd>Ctrl</kbd>+<kbd>F</kbd> 探す <kbd>Ctrl</kbd>+<kbd>V</kbd> スクショを貼る <kbd>Ctrl</kbd>+<kbd>S</kbd> 書き出す</div>';
     box.innerHTML = h;
     updateMDot(kind, st);
@@ -1839,7 +1953,7 @@
   // スマホの「設定」ボタンに、今の色を小さく出す
   function updateMDot(kind, st) {
     var d = $('mDot'); if (!d) return;
-    d.style.background = (st && st.color && /^(pin|callout|arrow|text|retext|box|stamp|pen|marker|mark)$/.test(kind)) ? st.color : '';
+    d.style.background = (st && st.color && /^(pin|callout|arrow|text|retext|box|stamp|docmark|pen|marker|mark)$/.test(kind)) ? st.color : '';
   }
 
   /* ---------- よく使う文字（名前・所属・日付など。この端末のこのブラウザにだけ残す） ---------- */
@@ -2117,7 +2231,8 @@
       a[prop] = val;
       if (prop === 'font' && isPdfFont(val)) a.bold = false; // PDFの字体は太さも元のまま
       if (prop === 'dark') curPage().ann.forEach(function (x) { if (x.t === 'spot') x.dark = val; });
-      if (STYLE[a.t] && !(a.t === 'text' && prop === 'font')) STYLE[a.t][prop] = val;
+      var sk = a.t === 'stamp' && a.shape === 'doc' ? 'docmark' : a.t;
+      if (STYLE[sk] && !(a.t === 'text' && prop === 'font') && !(sk === 'docmark' && prop === 'text')) STYLE[sk][prop] = val;
       if (!live) { propUndoPushed = false; thumbDirty(S.cur); }
       drawAnnLayer();
     } else if (STYLE[S.tool]) STYLE[S.tool][prop] = val;
@@ -2126,12 +2241,18 @@
   }
   $('props').addEventListener('input', function (e) {
     var t = e.target;
+    if (t.dataset.dmf) {
+      var stm = STYLE.docmark, f = t.dataset.dmf;
+      if (f === 'tpl') stm.tpl = t.value.slice(0, 30); else { var nv = parseInt(t.value, 10); if (nv >= 1 && nv <= 999) stm[f] = nv; }
+      saveStyle(); var pv = $('props').querySelector('.dm-prev'); if (pv) pv.textContent = docText(stm); return;
+    }
     if (t.dataset.field) { setProp(t.dataset.field, t.value.slice(0, 30) || (t.dataset.field === 'text' ? ' ' : ''), true); return; }
     if (t.type === 'range') { var o = $('props').querySelector('[data-out="' + t.dataset.prop + '"]'); if (o) o.textContent = t.value + (o.dataset.unit || ''); setProp(t.dataset.prop, t.value, true); }
     if (t.type === 'color') setProp('color', t.value, true);
   });
   $('props').addEventListener('change', function (e) {
     var t = e.target;
+    if (t.dataset.dmf) { if (t.dataset.dmf === 'tpl') renderProps(); else { var sv = STYLE.docmark[t.dataset.dmf]; if (String(t.value) !== String(sv)) t.value = sv; } return; }
     if (t.dataset.field) { propUndoPushed = false; thumbDirty(S.cur); renderProps(); return; }
     if (t.tagName === 'SELECT' && t.dataset.prop) { setProp(t.dataset.prop, t.value, false); return; }
     if (t.type === 'range' || t.type === 'color') { propUndoPushed = false; thumbDirty(S.cur); renderProps(); return; }
@@ -2142,6 +2263,7 @@
     var pg = curPage(), a = findAnn(S.selAnn);
     if (b.parentNode.dataset.prop === 'color') { setProp('color', b.dataset.v, false); return; }
     if (b.dataset.stamp) { setProp('text', b.dataset.stamp, false); return; }
+    if (b.dataset.dm != null) { var it = docItem(b.dataset.dm); STYLE.docmark.tpl = b.dataset.dm; if (it) STYLE.docmark.frame = it.frame; saveStyle(); renderProps(); return; }
     if (b.dataset.fontpick) { setProp('font', b.dataset.fontpick, false); return; }
     if (b.dataset.sign) { signPick = b.dataset.sign; renderProps(); if (isSmall()) closeSheets(); toast('置きたい所を' + (isCoarse() ? 'タップ' : 'クリック') + 'します'); return; }
     if (b.dataset.signDel) { delSign(b); return; }
@@ -2173,6 +2295,9 @@
     else if (act === 'copyAll' && a && pg) copyToAllPages(pg, a);
     else if (act === 'restoreText' && a) { pushUndo(); a.text = a.orig; afterChange(); }
     else if (act === 'copyText' && pg) copyPageText(pg);
+    else if (act === 'dmHere' && pg) { placeDocmark(pg, null); if (isSmall()) closeSheets(); }
+    else if (act === 'dmAll') docmarkAll('all');
+    else if (act === 'dmPerFile') docmarkAll('perFile');
   });
 
   // 設定を覚える（字体・色・大きさなど。スタンプの文字や名前は覚えない）
