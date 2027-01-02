@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PDF工房 v0.6.0</title>
+  <title>PDF工房 v0.6.1</title>
   <style>
 /* ===== 共通デザイン（どのアプリでも使い回す部分） ===== */
 :root {
@@ -243,6 +243,7 @@ body { overflow: hidden; }
 .dm-h:first-of-type { margin-top: 4px; }
 .stamps.dm button { font-family: "Yu Gothic", YuGothic, "Hiragino Kaku Gothic ProN", "Noto Sans JP", Meiryo, sans-serif; }
 .dm-prev { display: inline-block; padding: 6px 12px; border: 1px solid var(--c-line, #d6dbe1); border-radius: 6px; background: #fff; font-size: 1rem; letter-spacing: .02em; }
+.dm-top .act { margin-top: 8px; }
 .dm-nums { display: flex; gap: 12px; }
 .dm-nums label { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .dm-nums input { width: 100%; min-height: 36px; font-size: 1rem; }
@@ -563,7 +564,7 @@ body { overflow: hidden; }
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script>window.PDF_OFFLINE=true;window.PDF_VERSION='v0.6.0';window.PDF_PAGES=true;window.PDF_CLIENT_ID='787344095051-tb11rl96ebqe2kavs5u2hn84quin8fkv.apps.googleusercontent.com';</script>
+<script>window.PDF_OFFLINE=true;window.PDF_VERSION='v0.6.1';window.PDF_PAGES=true;window.PDF_CLIENT_ID='787344095051-tb11rl96ebqe2kavs5u2hn84quin8fkv.apps.googleusercontent.com';</script>
 <script type="text/plain" id="pdfWorkerSrc">/**
  * @licstart The following is the entire license notice for the
  * JavaScript code in this page
@@ -1427,7 +1428,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   }
   function zenNum(n, digits) { var t = String(n); return digits === 'han' ? t : t.replace(/[0-9]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0xFEE0); }); }
   function docText(st, n, m) {
-    return String(st.tpl || '').replace('{n}', zenNum(n == null ? st.no : n, st.digits)).replace('{m}', zenNum(m == null ? st.sub : m, st.digits));
+    return String(st.tpl || '').split('{n}').join(zenNum(n == null ? st.no : n, st.digits)).split('{m}').join(zenNum(m == null ? st.sub : m, st.digits));
   }
   function docItem(tpl) { var r = null; DOCMARKS.forEach(function (g) { g.items.forEach(function (it) { if (it.tpl === tpl) r = it; }); }); return r; }
   function newDocAnn(st, text, x, y) {
@@ -1448,6 +1449,16 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     }
   }
   // 置いたら番号を1つ進める（枝番のあるものは枝番を進める）
+  function docCount(st, tpl) {
+    if (tpl === st.tpl) return { no: Number(st.no) || 1, sub: Number(st.sub) || 1 };
+    var c = st.counts && st.counts[tpl]; return { no: (c && c.no) || 1, sub: (c && c.sub) || 1 };
+  }
+  // 印を選び替えるとき、今の印の番号をしまい、選んだ印の番号を出す
+  function docSelect(st, tpl) {
+    st.counts = st.counts || {};
+    if (st.tpl) st.counts[st.tpl] = { no: Number(st.no) || 1, sub: Number(st.sub) || 1 };
+    var c = docCount(st, tpl); st.tpl = tpl; st.no = c.no; st.sub = c.sub;
+  }
   function docAdvance(st) {
     if (/\{m\}/.test(st.tpl)) st.sub = (Number(st.sub) || 1) + 1;
     else if (/\{n\}/.test(st.tpl)) st.no = (Number(st.no) || 1) + 1;
@@ -1475,11 +1486,13 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     toast(mode === 'perFile' ? cnt + 'つのファイルの1ページ目に、番号を進めながら置きました' : cnt + 'ページすべてに置きました');
   }
   function docmarkHtml(st) {
-    var h = '<div class="grp"><div class="lbl">印を選ぶ</div>';
+    var h = '<div class="grp dm-top"><div class="lbl">次に置く印</div><div class="dm-prev">' + escAttr(docText(st)) + '</div>' +
+      '<div class="act"><button type="button" data-act="dmHere" class="btn-primary">このページの' + ({ tl: '左上', tc: '上の中央', tr: '右上' }[st.pos || 'tr']) + 'に置く</button></div></div>';
+    h += '<div class="grp"><div class="lbl">印を選ぶ</div>';
     DOCMARKS.forEach(function (g) {
       h += '<div class="dm-h">' + g.name + '</div><div class="stamps dm">';
       g.items.forEach(function (it) {
-        var shown = it.label || docText({ tpl: it.tpl, no: 1, sub: 1, digits: st.digits });
+        var c = docCount(st, it.tpl), shown = it.label || docText({ tpl: it.tpl, no: c.no, sub: c.sub, digits: st.digits });
         h += '<button type="button" data-dm="' + escAttr(it.tpl) + '" class="' + (st.tpl === it.tpl ? 'is-on' : '') + '">' + escAttr(shown) + '</button>';
       });
       h += '</div>';
@@ -1492,10 +1505,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (hasM) h += '<label><span class="lbl">枝番</span><input type="number" min="1" max="999" data-dmf="sub" value="' + (Number(st.sub) || 1) + '"></label>';
       h += '</div>' + segRow('数字', 'digits', [['zen', '全角（１）'], ['han', '半角（1）']], st.digits || 'zen');
     }
-    h += '<div class="grp"><div class="lbl">次に置く印</div><div class="dm-prev">' + escAttr(docText(st)) + '</div></div>';
     h += segRow('枠', 'frame', [['none', 'なし'], ['square', '四角'], ['circle', '丸']], st.frame || 'none');
     h += segRow('置く所', 'pos', [['tl', '左上'], ['tc', '中央'], ['tr', '右上']], st.pos || 'tr');
-    h += '<div class="grp act"><button type="button" data-act="dmHere" class="btn-primary">このページの' + ({ tl: '左上', tc: '上の中央', tr: '右上' }[st.pos || 'tr']) + 'に置く</button>';
+    h += '<div class="grp act">';
     if (S.pages.length > 1) h += '<button type="button" data-act="dmAll">全ページの同じ所に置く</button>';
     var nsrc = {}; S.pages.forEach(function (x) { nsrc[x.src] = 1; });
     if (hasN && !hasM && Object.keys(nsrc).length > 1) h += '<button type="button" data-act="dmPerFile">ファイルごとに番号を進めて置く（各ファイルの1ページ目）</button>';
@@ -2910,7 +2922,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     var pg = curPage(), a = findAnn(S.selAnn);
     if (b.parentNode.dataset.prop === 'color') { setProp('color', b.dataset.v, false); return; }
     if (b.dataset.stamp) { setProp('text', b.dataset.stamp, false); return; }
-    if (b.dataset.dm != null) { var it = docItem(b.dataset.dm); STYLE.docmark.tpl = b.dataset.dm; if (it) STYLE.docmark.frame = it.frame; saveStyle(); renderProps(); return; }
+    if (b.dataset.dm != null) { var it = docItem(b.dataset.dm); docSelect(STYLE.docmark, b.dataset.dm); if (it) STYLE.docmark.frame = it.frame; saveStyle(); renderProps(); return; }
     if (b.dataset.fontpick) { setProp('font', b.dataset.fontpick, false); return; }
     if (b.dataset.sign) { signPick = b.dataset.sign; renderProps(); if (isSmall()) closeSheets(); toast('置きたい所を' + (isCoarse() ? 'タップ' : 'クリック') + 'します'); return; }
     if (b.dataset.signDel) { delSign(b); return; }
@@ -2954,7 +2966,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     saveT = setTimeout(function () {
       try {
         var o = {};
-        Object.keys(STYLE).forEach(function (k) { o[k] = {}; Object.keys(STYLE[k]).forEach(function (p) { if (!/^(text|top|date)$/.test(p) && !(p === 'font' && isPdfFont(STYLE[k][p]))) o[k][p] = STYLE[k][p]; }); });
+        Object.keys(STYLE).forEach(function (k) { o[k] = {}; Object.keys(STYLE[k]).forEach(function (p) { if (!/^(text|top|date)$/.test(p) && !(p === 'font' && isPdfFont(STYLE[k][p])) && !(k === 'docmark' && (/^(no|sub|counts)$/.test(p) || (p === 'tpl' && !docItem(STYLE[k][p]))))) o[k][p] = STYLE[k][p]; }); });
         localStorage.setItem(STYLE_KEY, JSON.stringify(o));
       } catch (e) {}
     }, 300);
@@ -2965,7 +2977,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (!o) return;
       Object.keys(o).forEach(function (k) {
         if (!STYLE[k]) return;
-        Object.keys(o[k]).forEach(function (p) { if (p in STYLE[k] && typeof o[k][p] === typeof STYLE[k][p]) STYLE[k][p] = o[k][p]; });
+        Object.keys(o[k]).forEach(function (p) {
+          if (k === 'docmark' && (/^(no|sub|counts)$/.test(p) || (p === 'tpl' && !docItem(o[k][p])))) return; // 番号と自分で入れた文字は、前に開いたときのものを使わない
+          if (p in STYLE[k] && typeof o[k][p] === typeof STYLE[k][p]) STYLE[k][p] = o[k][p];
+        });
       });
       if (STYLE.stamp.shape !== 'rect') STYLE.stamp.text = '';
     } catch (e) {}
